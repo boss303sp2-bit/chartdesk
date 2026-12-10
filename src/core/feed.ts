@@ -1,0 +1,106 @@
+// Market data. Two interchangeable feeds:
+//  - SimFeed: random-walk sample prices (works anywhere, no account)
+//  - SchwabFeed: live data from the ChartDesk helper (server/), which talks to the Schwab API
+import { Bar, nowMinute, toChartTime } from './bars';
+
+export interface Sym { sym: string; name: string; m1: Bar[]; px: number; prev: number; last: number; vol?: number; v0?: number; link?: boolean; ready: boolean }
+export interface Feed {
+  kind: 'sim' | 'schwab';
+  S: Record<string, Sym>;
+  status: string;
+  ensure(sym: string): Sym;
+  step(): void;
+  close(): void;
+}
+
+export const INFO: Record<string, [string, number, number, number]> = {
+  SPX: ['S&P 500 index', 6850, 0.9, 400], SPY: ['SPDR S&P 500 ETF', 0, 0, 9000], QQQ: ['Invesco QQQ', 612, 0.09, 6000], NDX: ['Nasdaq 100 index', 24800, 3.8, 300],
+  IWM: ['iShares Russell 2000', 238, 0.05, 4000], VIX: ['CBOE Volatility index', 15.2, 0.03, 100], NVDA: ['NVIDIA', 182, 0.18, 20000], AAPL: ['Apple', 268, 0.13, 8000],
+  TSLA: ['Tesla', 415, 0.6, 12000], MSFT: ['Microsoft', 505, 0.2, 6000], AMZN: ['Amazon', 228, 0.15, 7000], META: ['Meta Platforms', 745, 0.4, 4000],
+};
+export const RATIO = 10.03; // SPX / SPY, used to keep the two in step in sample mode
+const HIST = 4 * 1440;
+
+export class SimFeed implements Feed {
+  kind = 'sim' as const; S: Record<string, Sym> = {}; status = 'Sample data';
+  ensure(sym: string): Sym {
+    if (this.S[sym]) return this.S[sym];
+    if (sym === 'SPY') { this.ensure('SPX'); return this.S.SPY; }
+    let [name, base, vol, v0] = INFO[sym] || [sym, 40 + Math.random() * 300, 0, 5000];
+    if (!vol) vol = base * 0.0005;
+    const t0 = nowMinute(); let p = base; const m1: Bar[] = [], spy: Bar[] = [];
+    for (let i = HIST; i > 0; i--) {
+      const o = p; let h = o, l = o;
+      for (let k = 0; k < 5; k++) { p = Math.max(base * 0.6, Math.min(base * 1.4, p + (Math.random() - 0.5) * vol * 2)); h = Math.max(h, p); l = Math.min(l, p); }
+      const t = t0 - i * 60;
+      m1.push({ time: t, open: o, high: h, low: l, close: p, volume: Math.round(v0 * (0.4 + Math.random() * 1.4)) });
+      if (sym === 'SPX') spy.push({ time: t, open: o / RATIO, high: h / RATIO, low: l / RATIO, close: p / RATIO, volume: Math.round(9000 * (0.4 + Math.random() * 1.4)) });
+    }
+    this.S[sym] = { sym, name, vol, v0, m1, px: p, prev: m1[m1.length - 391].close, last: p, ready: true };
+    if (sym === 'SPX') this.S.SPY = { sym: 'SPY', name: INFO.SPY[0], v0: 9000, m1: spy, px: p / RATIO, prev: spy[spy.length - 391].close, last: p / RATIO, link: true, ready: true };
+    return this.S[sym];
+  }
+  private put(s: Sym, t: number) {
+    const b = s.m1[s.m1.length - 1];
+    if (t > b.time) s.m1.push({ time: t, open: s.px, high: s.px, low: s.px, close: s.px, volume: 0 });
+    const c = s.m1[s.m1.length - 1];
+    c.high = Math.max(c.high, s.px); c.low = Math.min(c.low, s.px); c.close = s.px; c.volume += Math.round((s.v0 || 1000) / 60 * (0.3 + Math.random() * 1.6));
+    if (s.m1.length > HIST + 900) s.m1.shift();
+  }
+  step() {
+    const t = nowMinute();
+    for (const s of Object.values(this.S)) s.last = s.px;
+    for (const s of Object.values(this.S)) {
+      if (s.link) continue;
+      s.px = Math.max(0.01, s.px + (Math.random() - 0.5) * (s.vol || 0.1) * 1.2); this.put(s, t);
+      if (s.sym === 'SPX') { this.S.SPY.px = s.px / RATIO; this.put(this.S.SPY, t); }
+    }
+  }
+  close() { /* nothing to release */ }
+}
+
+// Live feed through the local helper. Messages from the helper:
+//   {type:"quote", symbol, last, prevClose?}       every trade/quote update
+//   {type:"bar", symbol, t, o, h, l, c, v}         completed or updating 1-minute bar (t = epoch ms)
+export class SchwabFeed implements Feed {
+  kind = 'schwab' as const; S: Record<string, Sym> = {}; status = 'Connecting to helper…';
+  private ws: WebSocket | null = null; private want = new Set<string>(); private closed = false;
+  constructor(public url: string, private onChange: () => void) { this.connect(); }
+  private connect() {
+    if (this.closed) return;
+    try { this.ws = new WebSocket(this.url.replace(/^http/, 'ws') + '/stream'); } catch { this.retry(); return; }
+    this.ws.onopen = () => { this.status = 'Live (Schwab)'; this.sub([...this.want]); this.onChange(); };
+    this.ws.onclose = () => { this.status = 'Helper offline, retrying…'; this.onChange(); this.retry(); };
+    this.ws.onmessage = (e) => { try { this.handle(JSON.parse(e.data)); } catch { /* bad message */ } };
+  }
+  private retry() { if (!this.closed) setTimeout(() => this.connect(), 3000); }
+  private sub(symbols: string[]) { if (symbols.length && this.ws?.readyState === 1) this.ws.send(JSON.stringify({ action: 'subscribe', symbols })); }
+  private handle(m: any) {
+    const s = this.S[m.symbol]; if (!s) return;
+    if (m.type === 'quote' && m.last) {
+      s.px = m.last; if (m.prevClose) s.prev = m.prevClose;
+      const t = nowMinute(), b = s.m1[s.m1.length - 1];
+      if (!b || t > b.time) s.m1.push({ time: t, open: s.px, high: s.px, low: s.px, close: s.px, volume: 0 });
+      else { b.high = Math.max(b.high, s.px); b.low = Math.min(b.low, s.px); b.close = s.px; }
+    }
+    if (m.type === 'bar') {
+      const bar: Bar = { time: toChartTime(m.t), open: m.o, high: m.h, low: m.l, close: m.c, volume: m.v };
+      const i = s.m1.findIndex((x) => x.time === bar.time);
+      if (i >= 0) s.m1[i] = bar; else { s.m1.push(bar); s.m1.sort((a, b) => a.time - b.time); }
+    }
+  }
+  ensure(sym: string): Sym {
+    if (this.S[sym]) return this.S[sym];
+    const s: Sym = { sym, name: INFO[sym]?.[0] || sym, m1: [], px: 0, prev: 0, last: 0, ready: false };
+    this.S[sym] = s; this.want.add(sym); this.sub([sym]);
+    fetch(`${this.url}/history?symbol=${encodeURIComponent(sym)}&days=5`).then((r) => r.json()).then((j) => {
+      s.m1 = (j.bars || []).map((b: any) => ({ time: toChartTime(b.t), open: b.o, high: b.h, low: b.l, close: b.c, volume: b.v }));
+      const l = s.m1[s.m1.length - 1]; if (l) { s.px = s.px || l.close; s.last = s.px; }
+      s.prev = j.prevClose || s.prev || (s.m1[0]?.open ?? 0); if (j.name) s.name = j.name;
+      s.ready = true; this.onChange();
+    }).catch(() => { this.status = 'Helper offline'; this.onChange(); });
+    return s;
+  }
+  step() { for (const s of Object.values(this.S)) s.last = s.px; }
+  close() { this.closed = true; this.ws?.close(); }
+}

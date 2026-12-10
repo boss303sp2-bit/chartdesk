@@ -1,0 +1,65 @@
+// Central app state. Components read from `app` and re-render when `bump()` is called.
+import { useSyncExternalStore } from 'react';
+import { Feed, SimFeed, SchwabFeed } from './feed';
+import { IndInst } from './indicators';
+import { load, save, uid } from './util';
+
+const subs = new Set<() => void>();
+let ver = 0;
+export const bump = () => { ver++; subs.forEach((f) => f()); };
+export const useApp = () => { useSyncExternalStore((cb) => { subs.add(cb); return () => subs.delete(cb); }, () => ver); return app; };
+
+export const CSDEF = {
+  up: '#089981', dn: '#f23645', border: true, wick: true, pline: true, countdown: true, ohlc: true, chg: true, ivals: true,
+  tzMode: 'local' as 'local' | 'et' | 'utc', eth: true, sbreaks: false, bg: '', grid: true, vgrid: true, ch: 0, wm: false,
+  src: 'sim' as 'sim' | 'schwab', helper: 'http://localhost:8787', live: false,
+};
+export type ChartSettings = typeof CSDEF;
+
+export type Modal =
+  | null
+  | { type: 'indicators' } | { type: 'settings'; inst: IndInst } | { type: 'symbol'; mode: 'switch' | 'add' | 'cmp' }
+  | { type: 'alert'; price: number; op?: string; msg?: string } | { type: 'text'; id: string } | { type: 'chart' }
+  | { type: 'risk' } | { type: 'position'; id: string } | { type: 'image'; id: string } | { type: 'confirm'; text: string; ok: () => void };
+
+export interface Toast { id: string; text: string }
+
+export const app = {
+  feed: null as unknown as Feed,
+  cur: load('cur', 'SPX'),
+  tf: load('tf', 5),
+  ctype: load('ctype', 'candles') as string,
+  watch: load('watch', ['SPX', 'SPY', 'QQQ', 'NDX', 'IWM', 'VIX', 'NVDA', 'AAPL', 'TSLA']),
+  favs: load('favs', [1, 5, 15, 60]) as number[],
+  ctfs: load('ctfs', []) as number[],
+  inds: load('inds', [
+    { u: uid(), id: 'vol', p: { ma: 20 }, c: {} }, { u: uid(), id: 'vwap', p: { mult: 1, bands: 'off' }, c: {} },
+    { u: uid(), id: 'ema', p: { len: 9, src: 'close' }, c: {} }, { u: uid(), id: 'keys', p: { orm: 15 }, c: {} },
+    { u: uid(), id: 'rsi', p: { len: 14, ob: 70, os: 30 }, c: {} },
+  ]) as IndInst[],
+  CS: { ...CSDEF, ...load('cs', {}) } as ChartSettings,
+  ui: {
+    panel: load('panel', 'wl') as 'wl' | 'alerts' | 'tree', panelOpen: load('panelOpen', true),
+    bpTab: load('bpTab', 'pos') as 'pos' | 'chain' | 'graph' | 'jr' | 'log', bpSize: load('bpSize', 'normal') as 'min' | 'normal' | 'max',
+    view: 'chart' as string, focus: false, penOpen: false, modal: null as Modal, ex: 0,
+    ticket: null as null | { k: number; cp: 'C' | 'P'; ex: number; side: 'b' | 's'; lim: string; qty: number },
+    toasts: [] as Toast[], hint: '', replay: { pick: false, on: false, play: false, speed: 1, info: '' },
+    sc: { mode: 0, auto: true },
+  },
+  engine: null as any,
+};
+
+export const persistUi = () => { const u = app.ui; save('panel', u.panel); save('panelOpen', u.panelOpen); save('bpTab', u.bpTab); save('bpSize', u.bpSize); };
+export const saveCS = () => save('cs', app.CS);
+export const persistInds = () => save('inds', app.inds.map(({ u, id, p, c, hide }) => ({ u, id, p, c, hide })));
+
+export function toast(text: string) {
+  const t = { id: uid(), text }; app.ui.toasts = [...app.ui.toasts.slice(-2), t]; bump();
+  setTimeout(() => { app.ui.toasts = app.ui.toasts.filter((x) => x !== t); bump(); }, 2800);
+}
+
+export function makeFeed() {
+  app.feed?.close();
+  app.feed = app.CS.src === 'schwab' ? new SchwabFeed(app.CS.helper.replace(/\/$/, ''), () => { app.engine?.reload(); bump(); }) : new SimFeed();
+  for (const s of new Set([...app.watch, app.cur, 'SPX', 'SPY'])) app.feed.ensure(s);
+}

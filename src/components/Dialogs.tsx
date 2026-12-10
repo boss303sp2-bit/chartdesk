@@ -1,0 +1,182 @@
+import { ReactNode, useEffect, useState } from 'react';
+import { app, bump, CSDEF, makeFeed, persistInds, saveCS, toast, useApp } from '../core/app';
+import { addAlert } from '../core/alerts';
+import { INFO } from '../core/feed';
+import { IND, IndInst, OPTS, PL } from '../core/indicators';
+import { cname } from '../core/options';
+import { bidOf, meas, Mode, plAt, RCDEF, saveRC, T, UNIT, UNM, undPx, valid, levels } from '../core/trading';
+import { f2, load, money, save, uid } from '../core/util';
+import { Ic } from './Icons';
+import { switchSym } from './Panels';
+
+const close = () => { app.ui.modal = null; bump(); };
+function Shell({ title, children, foot, onSubmit, wide }: { title: ReactNode; children: ReactNode; foot?: ReactNode; onSubmit?: () => void; wide?: boolean }) {
+  const body = <><div className="mh"><span>{title}</span><button type="button" className="ib sm" aria-label="Close" onClick={close}><Ic n="x" s={20} /></button></div><div className="mb">{children}</div>{foot && <div className="mf">{foot}</div>}</>;
+  return <div className="modal" onClick={(e) => e.target === e.currentTarget && close()}>
+    {onSubmit ? <form className={'mbox' + (wide ? ' wide' : '')} onSubmit={(e) => { e.preventDefault(); onSubmit(); }}>{body}</form> : <div className={'mbox' + (wide ? ' wide' : '')}>{body}</div>}
+  </div>;
+}
+const Foot = ({ ok = 'Ok', extra }: { ok?: string; extra?: ReactNode }) => <>{extra}<button type="button" className="btn" onClick={close}>Cancel</button><button className="btn pri">{ok}</button></>;
+
+function Indicators() {
+  const [q, setQ] = useState(''), [name, setName] = useState(''), [tpls, setTpls] = useState<Record<string, any>>(load('tpls', {})), [pick, setPick] = useState('');
+  const e = app.engine; let lastCat = '';
+  const list = Object.entries(IND).sort((a, b) => a[1].cat.localeCompare(b[1].cat)).filter(([, d]) => !q || (d.name + ' ' + (d.short || '')).toLowerCase().includes(q.toLowerCase()));
+  const names = Object.keys(tpls), sel = pick || names[0] || '';
+  return <Shell title="Indicators">
+    <div className="ms"><input autoFocus={innerWidth > 899} placeholder="Search" value={q} onChange={(ev) => setQ(ev.target.value)} /></div>
+    <div className="ms tpl"><span className="rks">Templates</span>
+      <select className="fsel" aria-label="Indicator template" value={sel} onChange={(ev) => setPick(ev.target.value)}>{names.length ? names.map((n) => <option key={n}>{n}</option>) : <option value="">No templates yet</option>}</select>
+      <button className="x" onClick={() => { const t = tpls[sel]; if (!t) return; e.setInds(t.inds.map((x: any) => ({ u: uid(), ...JSON.parse(JSON.stringify(x)) }))); close(); toast('Template applied'); }}>Apply</button>
+      <button className="x" onClick={() => { if (!tpls[sel]) return; const t = { ...tpls }; delete t[sel]; setTpls(t); save('tpls', t); }}>Delete</button>
+      <input placeholder="Name" maxLength={24} aria-label="Template name" value={name} onChange={(ev) => setName(ev.target.value)} />
+      <button className="x" onClick={() => { const n = name.trim(); if (!n) return toast('Give the template a name.'); const t = { ...tpls, [n]: { inds: app.inds.map(({ id, p, c, hide }) => ({ id, p, c, hide })) } }; setTpls(t); save('tpls', t); setName(''); setPick(n); toast(`Template "${n}" saved`); }}>Save current</button>
+    </div>
+    {list.map(([k, d]) => { const cat = d.cat !== lastCat ? (lastCat = d.cat) : null, n = app.inds.filter((i) => i.id === k).length;
+      return <div key={k}>{cat && <div className="cat">{cat}</div>}<button className="li" onClick={() => { e.addInd(k); toast(d.name + ' added'); bump(); }}><span>{d.name}</span><small>{d.ov ? 'On chart' : 'Own pane'}{n ? ` · ${n} added` : ''}</small></button></div>; })}
+    {!list.length && <p className="empty">No indicator matches.</p>}
+  </Shell>;
+}
+function IndSettings({ inst }: { inst: IndInst }) {
+  const d = IND[inst.id], [p, setP] = useState<Record<string, any>>({ ...inst.p }), [c, setC] = useState<Record<string, string>>({ ...inst.c });
+  return <Shell title={d.name} onSubmit={() => {
+    const np: Record<string, any> = {}; for (const [k, v] of Object.entries(p)) np[k] = OPTS[k] ? v : k === 'mult' ? Math.max(0.1, +v || d.p[k]) : Math.max(1, Math.round(+v) || d.p[k]);
+    inst.p = np; inst.c = Object.fromEntries(Object.entries(c).filter(([k, v]) => v.toLowerCase() !== d.lines[k][1].toLowerCase())); app.engine.updateInd(inst); close();
+  }} foot={<Foot extra={<button type="button" className="btn" style={{ marginRight: 'auto' }} onClick={() => { setP({ ...d.p }); setC({}); }}>Defaults</button>} />}>
+    <div className="frm">
+      {Object.entries(p).map(([k, v]) => <div key={k}><label htmlFor={'sp-' + k}>{PL[k] || k}</label>{OPTS[k]
+        ? <select id={'sp-' + k} value={v} onChange={(e) => setP({ ...p, [k]: e.target.value })}>{OPTS[k].map((o) => <option key={o}>{o}</option>)}</select>
+        : <input id={'sp-' + k} type="number" step={k === 'mult' ? 0.1 : 1} inputMode="decimal" value={v} onChange={(e) => setP({ ...p, [k]: e.target.value })} />}</div>)}
+      {Object.entries(d.lines).filter(([, v]) => v[1] !== 'hist').map(([k, [l, col]]) => <div key={k}><label htmlFor={'sc-' + k}>{l} colour</label><input id={'sc-' + k} type="color" value={c[k] || col} onChange={(e) => setC({ ...c, [k]: e.target.value })} /></div>)}
+    </div>
+  </Shell>;
+}
+function SymbolSearch({ mode }: { mode: 'switch' | 'add' | 'cmp' }) {
+  const [q, setQ] = useState(''), Q = q.toUpperCase().replace(/[^A-Z0-9.$]/g, ''), all = [...new Set([...Object.keys(INFO), ...app.watch])];
+  const list = all.filter((s) => !Q || s.includes(Q) || (INFO[s]?.[0] || '').toUpperCase().includes(Q));
+  const pick = (s: string) => {
+    app.feed.ensure(s);
+    if (mode === 'add') { if (!app.watch.includes(s)) { app.watch.push(s); save('watch', app.watch); } toast(`${s} added to watchlist`); }
+    else if (mode === 'cmp') app.engine.addCmp(s); else switchSym(s);
+    close();
+  };
+  return <Shell title={mode === 'add' ? 'Add symbol' : mode === 'cmp' ? 'Compare symbol' : 'Symbol search'}>
+    <div className="ms"><input autoFocus placeholder="Symbol, e.g. MSFT" autoCapitalize="characters" maxLength={8} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') pick(list[0] || Q); }} /></div>
+    {list.map((s) => <button key={s} className="li" onClick={() => pick(s)}><span><b>{s}</b></span><small>{INFO[s]?.[0] || app.feed.S[s]?.name || ''}</small></button>)}
+    {Q && !all.includes(Q) && <button className="li" onClick={() => pick(Q)}><span><b>{Q}</b></span><small>{app.feed.kind === 'sim' ? 'Use with sample prices' : 'Look up on Schwab'}</small></button>}
+  </Shell>;
+}
+function AlertDlg({ price, op, msg }: { price: number; op?: string; msg?: string }) {
+  const [sym, setSym] = useState(app.cur), [o, setO] = useState(op || 'cross'), [px, setPx] = useState(f2(price)), [mode, setMode] = useState('once'), [m, setM] = useState(msg || '');
+  return <Shell title="Create alert" onSubmit={() => { if (!(+px > 0)) return toast('Enter a price for the alert.'); addAlert({ sym, op: o as any, price: +px, mode: mode as any, msg: m.trim() }); close(); }} foot={<Foot ok="Create" />}>
+    <div className="frm">
+      <div><label htmlFor="aSym">Symbol</label><select id="aSym" value={sym} onChange={(e) => setSym(e.target.value)}>{[...new Set([...app.watch, app.cur])].map((s) => <option key={s}>{s}</option>)}</select></div>
+      <div><label htmlFor="aOp">Condition</label><select id="aOp" value={o} onChange={(e) => setO(e.target.value)}><option value="cross">Crossing</option><option value="above">Crossing up</option><option value="below">Crossing down</option></select></div>
+      <div><label htmlFor="aPx">Price</label><input id="aPx" type="number" step={0.01} inputMode="decimal" value={px} onChange={(e) => setPx(e.target.value)} /></div>
+      <div><label htmlFor="aMode">Trigger</label><select id="aMode" value={mode} onChange={(e) => setMode(e.target.value)}><option value="once">Only once</option><option value="every">Once per minute</option></select></div>
+      <div className="full"><label htmlFor="aMsg">Message</label><input id="aMsg" maxLength={80} placeholder="Optional, e.g. PDH sweep" value={m} onChange={(e) => setM(e.target.value)} /></div>
+    </div>
+  </Shell>;
+}
+function TextDlg({ id }: { id: string }) {
+  const e = app.engine, d = e?.draws.find((x: any) => x.id === id), [t, setT] = useState(d?.text || '');
+  return <Shell title="Text" onSubmit={() => { if (d) { d.text = t.trim() || 'Text'; e.persist(); } close(); }} foot={<Foot />}><div className="frm"><div className="full"><label htmlFor="tTxt">Text</label><input id="tTxt" autoFocus maxLength={120} value={t} onChange={(ev) => setT(ev.target.value)} /></div></div></Shell>;
+}
+
+type F = [string, string, 'bool' | 'color' | 'sel' | 'text', [string, string][]?];
+const CSF: [string, F[]][] = [
+  ['Data and trading', [['src', 'Data source', 'sel', [['sim', 'Sample prices'], ['schwab', 'Schwab (through the helper)']]], ['helper', 'Helper address', 'text'], ['live', 'Send real orders to Schwab (helper must be running)', 'bool']]],
+  ['Symbol', [['up', 'Up colour', 'color'], ['dn', 'Down colour', 'color'], ['border', 'Candle borders', 'bool'], ['wick', 'Candle wicks', 'bool'], ['pline', 'Last price line', 'bool'], ['countdown', 'Countdown to bar close', 'bool']]],
+  ['Status line', [['ohlc', 'OHLC values', 'bool'], ['chg', 'Bar change', 'bool'], ['ivals', 'Indicator values', 'bool']]],
+  ['Scales and time', [['tzMode', 'Time zone', 'sel', [['local', 'Your time zone'], ['et', 'New York (exchange)'], ['utc', 'UTC']]], ['eth', 'Extended hours', 'bool'], ['sbreaks', 'Session breaks', 'bool']]],
+  ['Appearance', [['bg', 'Background', 'sel', [['', 'Theme'], ['#131722', 'Night'], ['#000000', 'Black'], ['#ffffff', 'White'], ['#1e222d', 'Graphite']]], ['ch', 'Crosshair', 'sel', [['0', 'Normal'], ['1', 'Magnet']]], ['grid', 'Horizontal grid lines', 'bool'], ['vgrid', 'Vertical grid lines', 'bool'], ['wm', 'Symbol watermark', 'bool']]],
+];
+function ChartSettings() {
+  const [v, setV] = useState<any>({ ...app.CS }), set = (k: string, x: any) => setV({ ...v, [k]: x });
+  return <Shell title="Settings" onSubmit={() => {
+    const srcChanged = v.src !== app.CS.src || v.helper !== app.CS.helper;
+    if (v.live && !app.CS.live) toast('Live orders are on. Every order asks you to confirm first.');
+    Object.assign(app.CS, { ...v, ch: +v.ch }); saveCS();
+    if (srcChanged) { makeFeed(); app.engine.reload(true); }
+    app.engine.applySettings(); close();
+  }} foot={<Foot extra={<button type="button" className="btn" style={{ marginRight: 'auto' }} onClick={() => setV({ ...CSDEF, src: v.src, helper: v.helper, live: v.live })}>Defaults</button>} />}>
+    <div className="frm">{CSF.map(([t, fs]) => <FieldGroup key={t} title={t} fs={fs} v={v} set={set} />)}</div>
+  </Shell>;
+}
+function FieldGroup({ title, fs, v, set }: { title: string; fs: F[]; v: any; set: (k: string, x: any) => void }) {
+  return <><div className="full sh">{title}</div>{fs.map(([k, l, ty, op]) => ty === 'bool'
+    ? <div key={k}><label className="ck plain"><input type="checkbox" checked={!!v[k]} onChange={(e) => set(k, e.target.checked)} />{l}</label></div>
+    : ty === 'color' ? <div key={k}><label htmlFor={'cs-' + k}>{l}</label><input id={'cs-' + k} type="color" value={v[k]} onChange={(e) => set(k, e.target.value)} /></div>
+    : ty === 'text' ? <div key={k}><label htmlFor={'cs-' + k}>{l}</label><input id={'cs-' + k} value={v[k]} onChange={(e) => set(k, e.target.value)} /></div>
+    : <div key={k}><label htmlFor={'cs-' + k}>{l}</label><select id={'cs-' + k} value={String(v[k])} onChange={(e) => set(k, e.target.value)}>{op!.map(([o, n]) => <option key={o} value={o}>{n}</option>)}</select></div>)}</>;
+}
+function RiskSettings() {
+  const RC = T.RC, [m, setM] = useState<Mode>(RC.mode), [d, setD] = useState({ ...RC.d }), [on, setOn] = useState(RC.on), [lim, setLim] = useState(String(RC.lim)), [mt, setMt] = useState(String(RC.mt)), [mx, setMx] = useState(String(RC.max));
+  const u = UNIT[m], cur = d[m], setCur = (k: string, x: string) => setD({ ...d, [m]: { ...cur, [k]: Math.max(0, +x || 0) } });
+  return <Shell title="Risk settings" onSubmit={() => {
+    Object.assign(RC, { mode: m, d, on, lim: Math.max(0, Math.round(+lim || 0)), mt: Math.max(0, Math.round(+mt || 0)), max: Math.max(1, Math.round(+mx) || 10) }); saveRC(); close(); toast('Risk settings saved');
+  }} foot={<Foot extra={<button type="button" className="btn" style={{ marginRight: 'auto' }} onClick={() => { T.realized = 0; T.trades = 0; T.locked = false; close(); toast('Day reset: realized P/L and trade count cleared, orders unblocked. The journal keeps every trade.'); }}>Reset day</button>} />}>
+    <div className="frm">
+      <div className="full"><label htmlFor="cMode">Default stop type</label><select id="cMode" value={m} onChange={(e) => setM(e.target.value as Mode)}><option value="und">SPX level (points)</option><option value="spy">SPY level (points)</option><option value="prem">Option price (%)</option></select></div>
+      <div><label htmlFor="cSl">Stop distance ({u})</label><input id="cSl" type="number" min={0} step={0.01} value={cur.sl} onChange={(e) => setCur('sl', e.target.value)} /></div>
+      <div><label htmlFor="cTp">Target distance ({u})</label><input id="cTp" type="number" min={0} step={0.01} value={cur.tp} onChange={(e) => setCur('tp', e.target.value)} /></div>
+      <div><label htmlFor="cTr">Trail ({u}, 0 = off)</label><input id="cTr" type="number" min={0} step={0.01} value={cur.tr} onChange={(e) => setCur('tr', e.target.value)} /></div>
+      <div><label htmlFor="cOn">Attach to new orders</label><select id="cOn" value={on ? '1' : '0'} onChange={(e) => setOn(e.target.value === '1')}><option value="1">Yes</option><option value="0">No</option></select></div>
+      <div className="full sh">Overtrading guard</div>
+      <div><label htmlFor="cLim">Daily loss limit ($, 0 = off)</label><input id="cLim" type="number" min={0} step={1} value={lim} onChange={(e) => setLim(e.target.value)} /></div>
+      <div><label htmlFor="cMt">Max trades per day (0 = off)</label><input id="cMt" type="number" min={0} step={1} value={mt} onChange={(e) => setMt(e.target.value)} /></div>
+      <div><label htmlFor="cMax">Max contracts per order</label><input id="cMax" type="number" min={1} step={1} value={mx} onChange={(e) => setMx(e.target.value)} /></div>
+      <p className="rks full">When open plus realized loss reaches the daily limit, every position is closed and new orders are blocked until you reset the day. These limits only apply to orders placed in ChartDesk.</p>
+    </div>
+  </Shell>;
+}
+function PositionDlg({ id }: { id: string }) {
+  const p = T.pos.find((x) => x.id === id), [m, setM] = useState<Mode>(p?.r?.m || T.RC.mode), [sl, setSl] = useState(''), [tp, setTp] = useState(''), [tr, setTr] = useState('');
+  useEffect(() => {
+    if (!p) return;
+    if (p.r && p.r.m === m) { setSl(p.r.sl != null ? f2(p.r.sl) : ''); setTp(p.r.tp != null ? f2(p.r.tp) : ''); setTr(p.r.tr ? String(p.r.tr) : ''); }
+    else { const d = T.RC.d[m], lv = levels(m, p.cp, m === 'prem' ? p.px : 0, d.sl, d.tp); setSl(lv.sl != null ? f2(lv.sl) : ''); setTp(lv.tp != null ? f2(lv.tp) : ''); setTr(d.tr ? String(d.tr) : ''); }
+  }, [m]);
+  if (!p) return null;
+  const t: any = { ...p, r: { m } }, now = m === 'prem' ? bidOf(p) : undPx(m), nm = UNM[m];
+  return <Shell title={`${cname(p)} ×${p.q}`} onSubmit={() => {
+    const s = sl === '' ? null : +sl, g = tp === '' ? null : +tp, trv = Math.max(0, +tr || 0);
+    if (s != null && !valid(t, 'sl', s)) return toast(`That stop is on the wrong side of the current ${nm} price and would fire right away.`);
+    if (g != null && !valid(t, 'tp', g)) return toast(`That target is on the wrong side of the current ${nm} price and would fire right away.`);
+    p.r = s == null && g == null && !trv ? null : { m, sl: s, tp: g, tr: trv, best: meas(t) }; close(); toast('Stop and target updated');
+  }} foot={<Foot ok="Save" />}>
+    <div className="frm">
+      <div className="full"><label>Trigger on</label><div className="seg3">{(['und', 'spy', 'prem'] as Mode[]).map((x) => <button type="button" key={x} aria-pressed={m === x} onClick={() => setM(x)}>{x === 'und' ? 'SPX level' : x === 'spy' ? 'SPY level' : 'Option price'}</button>)}</div></div>
+      <div><label htmlFor="pSl">{m === 'prem' ? 'Stop (option price)' : `Stop (${nm} level)`}</label><input id="pSl" type="number" step={0.01} inputMode="decimal" placeholder="None" value={sl} onChange={(e) => setSl(e.target.value)} /></div>
+      <div><label htmlFor="pTp">{m === 'prem' ? 'Target (option price)' : `Target (${nm} level)`}</label><input id="pTp" type="number" step={0.01} inputMode="decimal" placeholder="None" value={tp} onChange={(e) => setTp(e.target.value)} /></div>
+      <div><label htmlFor="pTr">{m === 'prem' ? 'Trail (%)' : 'Trail (points)'}</label><input id="pTr" type="number" min={0} step={0.01} inputMode="decimal" placeholder="Off" value={tr} onChange={(e) => setTr(e.target.value)} /></div>
+      <div style={{ display: 'flex', alignItems: 'flex-end' }}><button type="button" className="btn" style={{ width: '100%' }} onClick={() => setSl(f2(m === 'prem' ? p.px : p.u0[m]))}>Stop to break-even</button></div>
+      <p className="rks full">{m === 'prem' ? 'Option bid' : nm} now {f2(now)}.{sl ? ` At stop: ${money(plAt(t, +sl))}.` : ''}{tp ? ` At target: ${money(plAt(t, +tp))}.` : ''} Break-even is {f2(m === 'prem' ? p.px : p.u0[m])}.</p>
+    </div>
+  </Shell>;
+}
+function ImageDlg({ id }: { id: string }) {
+  const t = T.journal.find((x) => x.id === id); if (!t) return null;
+  return <Shell wide title={`${t.name} ×${t.q} · ${money(t.pl)} · ${t.why}`}><img src={t.img!} alt="Chart snapshot at close" className="big" /></Shell>;
+}
+function Confirm({ text, ok }: { text: string; ok: () => void }) {
+  return <Shell title="Confirm order" onSubmit={() => { close(); ok(); }} foot={<Foot ok="Send order" />}><p className="pad">{text}</p></Shell>;
+}
+
+export function Dialogs() {
+  useApp(); const m = app.ui.modal; if (!m) return null;
+  switch (m.type) {
+    case 'indicators': return <Indicators />;
+    case 'settings': return <IndSettings inst={m.inst} />;
+    case 'symbol': return <SymbolSearch mode={m.mode} />;
+    case 'alert': return <AlertDlg price={m.price} op={m.op} msg={m.msg} />;
+    case 'text': return <TextDlg id={m.id} />;
+    case 'chart': return <ChartSettings />;
+    case 'risk': return <RiskSettings />;
+    case 'position': return <PositionDlg id={m.id} />;
+    case 'image': return <ImageDlg id={m.id} />;
+    case 'confirm': return <Confirm text={m.text} ok={m.ok} />;
+  }
+  return null;
+}
+export { RCDEF, persistInds };

@@ -1,0 +1,84 @@
+import { useEffect, useRef, useState } from 'react';
+import { app, bump, toast, useApp } from '../core/app';
+import { parseTf, tz } from '../core/bars';
+import { quote } from '../core/options';
+import { flatten, scalp, T, undPx } from '../core/trading';
+import { f2, save } from '../core/util';
+import { COLORS, ChartEngine } from '../chart/engine';
+import { EXT, FILL, PRICEL, TXT } from '../chart/drawings';
+import { Ic } from './Icons';
+import { setTf } from './TopBar';
+
+export function ChartView() {
+  useApp();
+  const wrap = useRef<HTMLDivElement>(null), chart = useRef<HTMLDivElement>(null), ov = useRef<HTMLCanvasElement>(null), panes = useRef<HTMLDivElement>(null), legend = useRef<HTMLDivElement>(null), col = useRef<HTMLDivElement>(null);
+  const [tfq, setTfq] = useState<string | null>(null);
+  useEffect(() => {
+    const e = new ChartEngine({ chart: chart.current!, ov: ov.current!, wrap: wrap.current!, panes: panes.current!, legend: legend.current!, col: col.current! });
+    app.engine = e; e.makeMain(); e.reload(true); e.applyWm(); e.setScale(app.ui.sc.mode, app.ui.sc.auto); bump();
+    const theme = () => e.applySettings(); const mq = matchMedia('(prefers-color-scheme: dark)'); mq.addEventListener('change', theme);
+    const mo = new MutationObserver(theme); mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    (window as any).__openTfq = (k: string) => setTfq(k);
+    return () => { mq.removeEventListener('change', theme); mo.disconnect(); e.destroy(); app.engine = null; };
+  }, []);
+  // legend buttons (indicator hide/settings/remove, compare remove) are plain HTML written by the engine
+  const onLegend = (ev: React.MouseEvent) => {
+    const b = (ev.target as HTMLElement).closest('.lb [data-a]') as HTMLElement | null; if (!b) return; const e = app.engine, a = b.dataset.a!, u = b.dataset.u!;
+    if (a === 'cmpdel') return e.removeCmp(u);
+    const inst = app.inds.find((x) => x.u === u); if (!inst) return;
+    if (a === 'hide') e.toggleInd(inst); if (a === 'del') e.removeInd(inst); if (a === 'set') { app.ui.modal = { type: 'settings', inst }; bump(); }
+  };
+  const e = app.engine, sel = e?.sel, ui = app.ui, k = Math.round(undPx('spy'));
+  return <section className="chartcol" ref={col} onClick={onLegend}>
+    <div className="mainwrap" ref={wrap}>
+      <div className="chart" ref={chart} />
+      <canvas className="ov" ref={ov} />
+      <div className="legend" ref={legend} />
+      {ui.hint && (e?.tool !== 'cursor' || ui.replay.pick) && <div className="hint">{ui.hint}</div>}
+      <div className="qbar">
+        <button className="qb" aria-label="Fewer contracts" onClick={() => { T.qq = Math.max(1, T.qq - 1); save('qq', T.qq); bump(); }}>−</button>
+        <span className="num qq">{T.qq}</span>
+        <button className="qb" aria-label="More contracts" onClick={() => { T.qq = Math.min(T.RC.max, T.qq + 1); save('qq', T.qq); bump(); }}>+</button>
+        <button className="qbuy c" title={`Buy ${T.qq} SPY ${k}C 0DTE at the ask (Shift+C)`} onClick={() => scalp('C')}>Call <span className="num">{k ? f2(quote(k, true, 0).ask) : ''}</span></button>
+        <button className="qbuy p" title={`Buy ${T.qq} SPY ${k}P 0DTE at the ask (Shift+P)`} onClick={() => scalp('P')}>Put <span className="num">{k ? f2(quote(k, false, 0).ask) : ''}</span></button>
+        <button className="qb" title="Close all positions (Shift+X)" onClick={flatten}>Flat</button>
+      </div>
+      {tfq !== null && <form className="tfq" onSubmit={(ev) => { ev.preventDefault(); const n = parseTf(tfq); setTfq(null); if (n) setTf(n); else toast('Type an interval like 7, 7m, 2h or 1d.'); }}>
+        <span>Interval</span><input autoFocus value={tfq} maxLength={5} aria-label="Type an interval" onChange={(ev) => setTfq(ev.target.value)} onBlur={() => setTfq(null)} onKeyDown={(ev) => ev.key === 'Escape' && setTfq(null)} />
+      </form>}
+      {sel && e && <div className="float">
+        <span style={{ display: 'flex' }}>{COLORS.map((c) => <button key={c} className="sw" style={{ background: c }} aria-label={`Colour ${c}`} aria-pressed={c === sel.color} onClick={() => { e.color = c; e.editSel((d) => (d.color = c)); }} />)}</span>
+        <span className="fsep" />
+        <select className="fsel" aria-label="Line width" value={sel.w || 1.5} onChange={(ev) => e.editSel((d) => (d.w = +ev.target.value))}>{[1, 1.5, 2, 3, 4].map((w) => <option key={w} value={w}>{w}px</option>)}</select>
+        <select className="fsel" aria-label="Line style" value={sel.dash || 0} onChange={(ev) => e.editSel((d) => (d.dash = +ev.target.value))}><option value={0}>Solid</option><option value={1}>Dashed</option><option value={2}>Dotted</option></select>
+        {EXT.includes(sel.type) && <select className="fsel" aria-label="Extend" value={sel.ext || 'none'} onChange={(ev) => e.editSel((d) => (d.ext = ev.target.value))}><option value="none">No extend</option><option value="right">Extend right</option><option value="left">Extend left</option><option value="both">Extend both</option></select>}
+        {FILL.includes(sel.type) && <button className="fb" aria-pressed={sel.fill !== false} onClick={() => e.editSel((d) => (d.fill = d.fill === false))}>Fill</button>}
+        {TXT.includes(sel.type) && <button className="fb" onClick={() => { ui.modal = { type: 'text', id: sel.id }; bump(); }}>Edit text</button>}
+        {PRICEL.includes(sel.type) && <button className="fb" onClick={() => { const p = sel.pts[0].p; ui.modal = { type: 'alert', price: p, op: p > (app.feed.S[app.cur]?.px || 0) ? 'above' : 'below', msg: 'Line at ' + f2(p) }; bump(); }}>Add alert</button>}
+        <button className="ib sm" title="Clone (or Ctrl+drag)" aria-label="Clone drawing" onClick={() => e.dupe(sel)}><Ic n="copy" s={18} /></button>
+        <button className="ib sm" title="Lock" aria-label="Lock drawing" aria-pressed={!!sel.lock} onClick={() => e.editSel((d) => (d.lock = !d.lock))}><Ic n="lock" s={18} /></button>
+        <button className="ib sm" title="Delete" aria-label="Delete drawing" onClick={() => e.delSel()}><Ic n="trash" s={20} /></button>
+      </div>}
+    </div>
+    <div className="panes" ref={panes} />
+    <BottomBar />
+  </section>;
+}
+
+const RANGES: [string, number, number][] = [['1D', 1, 1], ['2D', 2, 3], ['5D', 5, 15], ['All', 0, 30]];
+function BottomBar() {
+  useApp(); const e = app.engine, sc = app.ui.sc, CS = app.CS;
+  const z = CS.tzMode === 'et' ? 'America/New_York' : CS.tzMode === 'utc' ? 'UTC' : undefined;
+  const lbl = CS.tzMode === 'et' ? 'New York' : CS.tzMode === 'utc' ? 'UTC' : 'UTC' + (tz >= 0 ? '+' : '') + tz / 3600;
+  const setSc = (m: number, a: boolean) => { sc.mode = m; sc.auto = a; e?.setScale(m, a); bump(); };
+  return <div className="bbar">
+    {RANGES.map(([l, d, n]) => <button key={l} className="bt" onClick={() => { if (app.tf !== n) setTf(n); setTimeout(() => e?.showRange(d), 0); }}>{l}</button>)}
+    <button className="bt" onClick={() => e?.scrollLive()}>Go to live</button>
+    <span className="sp" />
+    <span className="num clock">{new Date().toLocaleTimeString([], { timeZone: z, hour: '2-digit', minute: '2-digit', second: '2-digit' })} {lbl}</span>
+    <span className="vs" />
+    <button className="bt" aria-pressed={sc.mode === 2} title="Percent scale" onClick={() => setSc(sc.mode === 2 ? 0 : 2, sc.auto)}>%</button>
+    <button className="bt" aria-pressed={sc.mode === 1} title="Log scale" onClick={() => setSc(sc.mode === 1 ? 0 : 1, sc.auto)}>log</button>
+    <button className="bt" aria-pressed={sc.auto} title="Auto-fit prices" onClick={() => setSc(sc.mode, !sc.auto)}>auto</button>
+  </div>;
+}

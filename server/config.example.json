@@ -1,0 +1,5 @@
+{
+  "app_key": "paste your Schwab App Key here",
+  "app_secret": "paste your Schwab Secret here",
+  "callback_url": "https://127.0.0.1:8182"
+}
