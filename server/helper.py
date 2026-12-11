@@ -39,7 +39,8 @@ INDEXES = {'SPX', 'NDX', 'VIX', 'RUT', 'DJI', 'COMPX'}
 to_schwab = lambda s: ('$' + s) if s in INDEXES else s
 from_schwab = lambda s: s[1:] if s.startswith('$') else s
 
-state = {'client': None, 'stream': None, 'account': None, 'symbols': set(), 'sockets': set(), 'chart_started': False}
+state = {'client': None, 'stream': None, 'account': None, 'symbols': set(), 'sockets': set(), 'chart_started': False,
+         'stats': {'quotes': 0, 'bars': 0, 'last': None, 'connected': False, 'error': None}}
 
 
 async def broadcast(msg):
@@ -62,6 +63,7 @@ def pick(d, *names):
 
 async def on_quote(msg):
     if DEBUG: print('QUOTE', json.dumps(msg)[:400])
+    st = state['stats']; st['quotes'] += 1; st['last'] = dt.datetime.now().isoformat(timespec='seconds')
     for c in msg.get('content', []):
         last = pick(c, 'LAST_PRICE', '3')
         if last:
@@ -70,6 +72,7 @@ async def on_quote(msg):
 
 async def on_bar(msg):
     if DEBUG: print('BAR', json.dumps(msg)[:400])
+    state['stats']['bars'] += 1
     for c in msg.get('content', []):
         t = pick(c, 'CHART_TIME_MILLIS', '7')
         if not t: continue
@@ -100,19 +103,19 @@ async def stream_loop():
             if state['symbols']:
                 syms, state['symbols'] = state['symbols'], set()
                 await subscribe([from_schwab(x) for x in syms])
-            print('Streaming connected.')
+            print('Streaming connected.'); state['stats']['connected'] = True; state['stats']['error'] = None
             while True:
                 await s.handle_message()
         except Exception as e:
             print('Stream error, reconnecting in 5s:', e)
-            state['stream'] = None
+            state['stream'] = None; state['stats']['connected'] = False; state['stats']['error'] = str(e)[:200]
             await asyncio.sleep(5)
 
 
 @asynccontextmanager
 async def lifespan(app):
     c = easy_client(api_key=CFG['app_key'], app_secret=CFG['app_secret'], callback_url=CFG.get('callback_url', 'https://127.0.0.1:8182'),
-                    token_path=os.path.join(HERE, 'token.json'), asyncio=True)
+                    token_path=os.path.join(HERE, 'token.json'), asyncio=True, interactive=False)
     state['client'] = c
     acct = (await c.get_account_numbers()).json()
     state['account'] = acct[0]['hashValue'] if acct else None
@@ -132,7 +135,58 @@ async def history(symbol: str, days: int = 5):
     r = await state['client'].get_price_history_every_minute(to_schwab(symbol), start_datetime=end - dt.timedelta(days=days), end_datetime=end, need_extended_hours_data=True)
     j = r.json()
     bars = [{'t': b['datetime'], 'o': b['open'], 'h': b['high'], 'l': b['low'], 'c': b['close'], 'v': b.get('volume', 0)} for b in j.get('candles', [])]
-    return {'bars': bars, 'prevClose': j.get('previousClose'), 'name': symbol}
+    prev, name = None, symbol
+    try:
+        q = (await state['client'].get_quote(to_schwab(symbol))).json().get(to_schwab(symbol), {})
+        prev = (q.get('quote') or {}).get('closePrice'); name = (q.get('reference') or {}).get('description') or symbol
+    except Exception as e:
+        if DEBUG: print('quote failed', e)
+    return {'bars': bars, 'prevClose': prev or j.get('previousClose'), 'name': name}
+
+
+@app.get('/status')
+async def status():
+    """What the stream is doing, so the app can show whether prices are really live."""
+    return {**state['stats'], 'symbols': sorted(state['symbols'])}
+
+
+@app.get('/account')
+async def account():
+    """Balances and positions of the account, straight from Schwab."""
+    c = state['client']
+    r = await c.get_account(state['account'], fields=[c.Account.Fields.POSITIONS])
+    a = (r.json() or {}).get('securitiesAccount', {})
+    b = a.get('currentBalances') or {}
+    pos = []
+    for p in a.get('positions') or []:
+        ins = p.get('instrument') or {}
+        qty = float(p.get('longQuantity', 0)) - float(p.get('shortQuantity', 0))
+        if not qty: continue
+        pos.append({'symbol': ins.get('symbol'), 'asset': ins.get('assetType'), 'qty': qty, 'avg': p.get('averagePrice'),
+                    'value': p.get('marketValue'), 'dayPL': p.get('currentDayProfitLoss')})
+    return {'type': a.get('type'), 'liq': b.get('liquidationValue'), 'cash': b.get('cashBalance', b.get('totalCash')),
+            'available': b.get('cashAvailableForTrading', b.get('availableFunds')), 'buyingPower': b.get('buyingPower', b.get('cashAvailableForTrading')),
+            'optionBP': b.get('optionBuyingPower'), 'positions': pos}
+
+
+@app.get('/orders')
+async def orders():
+    """Today's orders with their status (WORKING, FILLED, REJECTED, CANCELED...) and Schwab's reason."""
+    c = state['client']; now = dt.datetime.now(dt.timezone.utc)
+    r = await c.get_orders_for_account(state['account'], from_entered_datetime=now - dt.timedelta(days=1), to_entered_datetime=now)
+    out = []
+    for o in r.json() or []:
+        leg = (o.get('orderLegCollection') or [{}])[0]
+        out.append({'id': o.get('orderId'), 'status': o.get('status'), 'reason': o.get('statusDescription'), 'symbol': (leg.get('instrument') or {}).get('symbol'),
+                    'instruction': leg.get('instruction'), 'qty': o.get('quantity'), 'filled': o.get('filledQuantity'), 'price': o.get('price'),
+                    'type': o.get('orderType'), 'time': o.get('enteredTime'), 'cancelable': o.get('cancelable')})
+    return {'orders': out}
+
+
+@app.delete('/order/{order_id}')
+async def cancel(order_id: int):
+    r = await state['client'].cancel_order(order_id, state['account'])
+    return {'ok': r.status_code in (200, 201), 'error': None if r.status_code in (200, 201) else r.text[:300]}
 
 
 @app.get('/chain')
@@ -184,7 +238,8 @@ async def order(body: dict):
             o = option_sell_to_close_limit(sym, qty, f'{float(lim):.2f}')
         r = await state['client'].place_order(state['account'], o)
         ok = r.status_code in (200, 201)
-        return {'ok': ok, 'error': None if ok else r.text[:300]}
+        oid = (r.headers.get('location') or '').rstrip('/').split('/')[-1] or None
+        return {'ok': ok, 'id': oid, 'error': None if ok else r.text[:300]}
     except Exception as e:
         return JSONResponse({'ok': False, 'error': str(e)}, status_code=400)
 

@@ -56,6 +56,7 @@ export function Ticket() {
           <p className="rks">{[part('sl', lv.sl), part('tp', lv.tp), +tr > 0 ? `trailing ${tr}${m === 'prem' ? '%' : ' pts'}` : ''].filter(Boolean).join(' · ') || 'No stop or target set.'}</p>
         </>}
       </div>}
+      {live && T.acct?.available != null && <div className="cost"><span>Available to trade</span><span className={'num ' + (side === 'b' && n * l * 100 > (T.acct.available as number) ? 'dn' : '')}>{money(T.acct.available as number)}</span></div>}
       <div className="cost"><span>Est. cost</span><span className="num">{n > 0 && l > 0 ? money(n * l * 100 * (side === 'b' ? 1 : -1)) : '—'}</span></div>
       <button className="go">{live ? 'Send order to Schwab' : 'Place practice order'}</button>
       <p className="err">{err}</p>

@@ -3,7 +3,7 @@ import { app, bump, persistUi, toast, useApp } from '../core/app';
 import { A, opTxt, saveAlerts } from '../core/alerts';
 import { RATIO } from '../core/feed';
 import { cname, exps, greeks, levelFor, quote, refreshChain } from '../core/options';
-import { bidOf, cmp, plAt, Position, syncJournal, T, toBE, totals, Trade, UNM } from '../core/trading';
+import { bidOf, cancelOrder, cmp, live, plAt, Position, syncJournal, T, toBE, totals, Trade, UNM } from '../core/trading';
 import { f2, money, save } from '../core/util';
 import { TD } from '../chart/drawings';
 import { Ic } from './Icons';
@@ -54,7 +54,7 @@ export function RightStrip() {
 }
 
 // ---------------- bottom panel ----------------
-const BTABS: [string, string][] = [['pos', 'Positions'], ['chain', 'SPY options'], ['graph', 'Risk graph'], ['jr', 'Journal'], ['log', 'Alert log']];
+const BTABS: [string, string][] = [['pos', 'Positions'], ['orders', 'Orders'], ['chain', 'SPY options'], ['graph', 'Risk graph'], ['jr', 'Journal'], ['log', 'Alert log']];
 function riskTxt(p: Position) {
   const r = p.r; if (!r) return <>No stop or target</>; const nm = UNM[r.m];
   return <>{r.sl != null && <span className="sl">{r.tr > 0 ? 'Trail' : 'SL'} {nm} {cmp(p, 'sl')} {f2(r.sl)} → <b>{money(plAt(p, r.sl))}</b></span>}
@@ -63,8 +63,10 @@ function riskTxt(p: Position) {
 }
 function Positions() {
   const t = totals(), day = T.realized + t.open, RC = T.RC;
-  return <div className="bv"><div className="ph">Positions<span className="acts0"><span className="pill">{app.CS.live && app.feed.kind === 'schwab' ? 'Live' : 'Practice'}</span><button className="x" onClick={() => { app.ui.modal = { type: 'risk' }; bump(); }}>Risk settings</button></span></div>
+  return <div className="bv"><div className="ph">Positions<span className="acts0"><span className="pill">{live() ? 'Live account' : 'Practice'}</span><button className="x" onClick={() => { app.ui.modal = { type: 'risk' }; bump(); }}>Risk settings</button></span></div>
     <div className="pb">
+      {T.acct && <div className="acct num">{[['Account value', T.acct.liq], ['Cash', T.acct.cash], ['Available to trade', T.acct.available], ['Buying power', T.acct.buyingPower]].filter(([, v]) => v != null).map(([l, v]) => <span key={l as string}><small>{l}</small><b>{money(v as number)}</b></span>)}</div>}
+      {app.feed.kind === 'schwab' && !live() && <p className="rks bar1">Practice mode: these positions are simulated. Turn on "Send real orders to Schwab" in Settings to trade and see your real positions.</p>}
       <div className="tot"><span>Open <span className={'num ' + (t.open >= 0 ? 'up' : 'dn')}>{money(t.open)}</span></span><span>Realized <span className={'num ' + (T.realized >= 0 ? 'up' : 'dn')}>{money(T.realized)}</span></span></div>
       {T.pos.length > 0 && <p className="rks bar1">Net Δ <b className="num">{money(t.nd)}</b> per SPX point · Θ <b className="num">{money(t.nt)}</b>/day · risk at stops <b className="num dn">{money(t.risk)}</b></p>}
       {(RC.lim > 0 || RC.mt > 0) && <p className="rks bar1">{[RC.lim > 0 && `Loss limit ${money(Math.max(0, RC.lim + Math.min(0, day)))} left of ${money(RC.lim)}`, RC.mt > 0 && `${Math.max(0, RC.mt - T.trades)} of ${RC.mt} trades left`].filter(Boolean).join(' · ')}</p>}
@@ -143,6 +145,16 @@ function Journal() {
           <small className="num">{f2(t.entry)} → {f2(t.exit)} · {t.why} · {new Date(t.tin).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} for {dur(t.tout - t.tin)}{jf === 'all' ? ' · ' + new Date(t.tout).toLocaleDateString() : ''}</small></div></div>)}
     </>}</div></div>;
 }
+function Orders() {
+  if (app.feed.kind !== 'schwab') return <div className="bv"><p className="empty">Orders from your Schwab account show here once the data source is Schwab (Settings → Data and trading).</p></div>;
+  const cls = (s: string) => (s === 'FILLED' ? 'up' : s === 'REJECTED' || s === 'CANCELED' || s === 'EXPIRED' ? 'dn' : '');
+  return <div className="bv"><div className="pb">{T.orders.length ? T.orders.map((o) => <div key={o.id} className="pr">
+    <div className="l1"><span><b>{(o.instruction || '').replace(/_/g, ' ').toLowerCase()} {o.qty}</b> {o.symbol}<small className="num">{o.type?.toLowerCase()} {o.price ? '@ ' + f2(o.price) : ''} · {o.time ? new Date(o.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}{o.filled ? ` · filled ${o.filled}` : ''}</small></span>
+      <span className={'num ' + cls(o.status)}>{(o.status || '').replace(/_/g, ' ').toLowerCase()}</span></div>
+    {o.reason && <div className="rkline dn">{o.reason}</div>}
+    {o.cancelable && <div className="acts"><button className="x" onClick={() => cancelOrder(o.id)}>Cancel order</button></div>}
+  </div>) : <p className="empty">No orders today.</p>}</div></div>;
+}
 function AlertLog() { return <div className="bv"><div className="pb">{A.log.length ? A.log.slice(0, 50).map((l, i) => <div key={i} className="al"><span>{l.text}<small className="num">{l.time}</small></span></div>) : <p className="empty">Triggered alerts show here.</p>}</div></div>; }
 
 export function BottomPanel() {
@@ -160,7 +172,7 @@ export function BottomPanel() {
     <div className="bptabs">{BTABS.map(([k, l]) => <button key={k} className="bpt" aria-selected={t === k} onClick={() => { if (t === k && sz !== 'min' && innerWidth >= 900) return setSz('min'); if (sz === 'min') setSz('normal'); ui.bpTab = k as any; persistUi(); bump(); }}>{l}</button>)}
       <span className="sp" /><button className="ib sm desk" aria-label={sz === 'min' ? 'Open panel' : 'Minimize panel'} onClick={() => setSz(sz === 'min' ? 'normal' : 'min')}><Ic n={sz === 'min' ? 'up' : 'down'} s={18} /></button>
       <button className="ib sm desk" aria-label={sz === 'max' ? 'Restore panel' : 'Maximize panel'} onClick={() => setSz(sz === 'max' ? 'normal' : 'max')}><Ic n={sz === 'max' ? 'restore' : 'max'} s={18} /></button></div>
-    {sz !== 'min' && <div className="bpb">{t === 'pos' ? <Positions /> : t === 'chain' ? <Chain /> : t === 'graph' ? <RiskGraph /> : t === 'jr' ? <Journal /> : <AlertLog />}</div>}
+    {sz !== 'min' && <div className="bpb">{t === 'pos' ? <Positions /> : t === 'orders' ? <Orders /> : t === 'chain' ? <Chain /> : t === 'graph' ? <RiskGraph /> : t === 'jr' ? <Journal /> : <AlertLog />}</div>}
   </div>;
 }
 

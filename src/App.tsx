@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { app, bump, toast, useApp } from './core/app';
 import { checkAlerts } from './core/alerts';
 import { refreshChain } from './core/options';
-import { flatten, riskTick, scalp, sellLast, syncJournal } from './core/trading';
+import { flatten, riskTick, scalp, sellLast, syncAccount, syncJournal, T } from './core/trading';
 import { TD } from './chart/drawings';
 import { ChartView } from './components/ChartView';
 import { Dialogs } from './components/Dialogs';
@@ -19,7 +19,9 @@ export default function App() {
     const id = setInterval(() => {
       app.feed.step(); app.engine?.tick(); riskTick(app.engine?.draggingPos); checkAlerts();
       if (app.ui.bpTab === 'chain') refreshChain(app.ui.ex);
-      syncJournal();
+      syncJournal(); syncAccount();
+      // keep real option quotes fresh for the hotkey expiry and every open position
+      if (app.feed.kind === 'schwab') { refreshChain(T.sx.ex); for (const p of T.pos) refreshChain(p.ex); }
       bump();
     }, 1000);
     const onFs = () => { if (!document.fullscreenElement && app.ui.focus) setFocus(false); };

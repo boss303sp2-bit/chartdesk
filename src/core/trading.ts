@@ -19,6 +19,8 @@ export const T = {
   tags: load('tags', ['Breakout', 'Pullback', 'Reversal', 'Range', 'News']) as string[], tag: load('curTag', ''),
   qq: load('qq', 1),
   sx: load('scalp', { ex: 0, otm: 0 }) as { ex: number; otm: number }, // hotkey expiry index and strikes out of the money
+  acct: null as null | { type?: string; liq?: number; cash?: number; available?: number; buyingPower?: number; optionBP?: number },
+  orders: [] as any[], stream: null as null | { quotes: number; last: string | null; connected: boolean; error: string | null },
 };
 export const UNIT: Record<Mode, string> = { und: 'pts', spy: 'pts', prem: '%' };
 export const UNM: Record<Mode, string> = { und: 'SPX', spy: 'SPY', prem: 'option' };
@@ -50,12 +52,55 @@ export function defaultRisk(cp: string, l: number): Risk | null {
 }
 
 // ---- broker: practice fills locally, live sends to Schwab through the helper ----
-const live = () => app.CS.live && app.feed.kind === 'schwab';
+export const live = () => app.CS.live && app.feed.kind === 'schwab';
 function send(side: 'BUY_TO_OPEN' | 'SELL_TO_CLOSE', p: { k: number; cp: string; ex: number }, qty: number, limit: number | null) {
   if (!live()) return;
   fetch(`${app.CS.helper}/order`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ symbol: occ(p.k, p.cp, p.ex), side, qty, limit }) })
-    .then((r) => r.json()).then((j) => toast(j.ok ? `Schwab accepted: ${side.replace(/_/g, ' ').toLowerCase()} ${qty}` : `Schwab rejected the order: ${j.error || 'unknown error'}`))
+    .then((r) => r.json()).then((j) => { toast(j.ok ? `Order sent to Schwab: ${side === 'BUY_TO_OPEN' ? 'buy' : 'sell'} ${qty} ${cname(p)}. Watch the Orders tab for the fill.` : `Schwab rejected the order: ${j.error || 'unknown error'}`); syncAccount(true); })
     .catch(() => toast('Could not reach the helper. The order was not sent.'));
+}
+
+// ---- live account: balances, real positions and order statuses straight from Schwab ----
+const pendingRisk: Record<string, { r: Risk | null; tag: string }> = {}, pendingClose: Record<string, number> = {};
+const seenStatus: Record<string, string> = {};
+function parseOcc(s: string) { const m = /^SPY\s+(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/.exec(s || ''); if (!m) return null; return { iso: `20${m[1]}-${m[2]}-${m[3]}`, cp: m[4] as 'C' | 'P', k: +m[5] / 1000 }; }
+function exIndex(iso: string) {
+  let i = exps.findIndex((e) => e.iso === iso); if (i >= 0) return i;
+  const d = new Date(iso + 'T12:00:00'), dte = Math.max(0, Math.round((d.getTime() - Date.now()) / 86400000));
+  exps.push({ lbl: `${dte}D · ${d.toLocaleDateString([], { weekday: 'short' })} ${d.getMonth() + 1}/${d.getDate()}`, dte, date: d, iso }); return exps.length - 1;
+}
+let lastAcct = 0;
+export async function syncAccount(force = false) {
+  if (app.feed.kind !== 'schwab' || (!force && Date.now() - lastAcct < 3000)) return; lastAcct = Date.now(); const H = app.CS.helper;
+  try {
+    const [a, o, st] = await Promise.all([fetch(`${H}/account`).then((r) => r.json()), fetch(`${H}/orders`).then((r) => r.json()), fetch(`${H}/status`).then((r) => r.json())]);
+    T.acct = a; T.stream = st; T.orders = o.orders || [];
+    for (const x of T.orders) {
+      const prev = seenStatus[x.id]; seenStatus[x.id] = x.status;
+      if (prev && prev !== x.status) {
+        if (x.status === 'REJECTED') { toast(`Schwab rejected ${x.instruction?.toLowerCase().replace(/_/g, ' ')} ${x.qty}: ${x.reason || 'no reason given'}`); beep(); }
+        if (x.status === 'FILLED') toast(`Filled: ${x.instruction?.toLowerCase().replace(/_/g, ' ')} ${x.qty} @ ${f2(x.price || 0)}`);
+      }
+    }
+    if (live()) {
+      // positions come from the account; your stops, targets and tags are kept per contract
+      const keep: Record<string, Position> = {}; for (const p of T.pos) keep[occ(p.k, p.cp, p.ex)] = p;
+      const next: Position[] = [];
+      for (const bp of a.positions || []) {
+        if (bp.asset !== 'OPTION' || bp.qty <= 0) continue; const c = parseOcc(bp.symbol); if (!c) continue;
+        const ex = exIndex(c.iso), old = keep[bp.symbol], pend = pendingRisk[bp.symbol];
+        const p: Position = old || { id: bp.symbol, k: c.k, cp: c.cp, ex, q: bp.qty, px: bp.avg, u0: { und: undPx('und'), spy: undPx('spy') }, r: pend?.r || null, tag: pend?.tag || '', tin: Date.now() };
+        if (old && bp.qty > old.q) for (const m of ['und', 'spy'] as const) old.u0[m] = (old.u0[m] * old.q + undPx(m) * (bp.qty - old.q)) / bp.qty;
+        p.q = bp.qty; p.px = bp.avg; if (!old && p.r) p.r.best = meas(p); delete pendingRisk[bp.symbol]; next.push(p);
+      }
+      T.pos = next;
+      const today = new Date().toDateString(); T.realized = T.journal.filter((t) => t.id.startsWith('sch-') && new Date(t.tout).toDateString() === today).reduce((s, t) => s + t.pl, 0);
+    }
+    bump();
+  } catch { T.stream = null; }
+}
+export function cancelOrder(id: string) {
+  fetch(`${app.CS.helper}/order/${id}`, { method: 'DELETE' }).then((r) => r.json()).then((j) => { toast(j.ok ? 'Cancel sent' : `Could not cancel: ${j.error}`); syncAccount(true); }).catch(() => toast('Could not reach the helper.'));
 }
 
 // ---- journal sync: every fill in the Schwab account becomes a round-trip trade (first in, first out) ----
@@ -87,18 +132,25 @@ function saveJ() {
   try { localStorage.setItem('cd.journal', JSON.stringify(T.journal)); } catch { save('journal', T.journal.map((t) => ({ ...t, img: null }))); }
 }
 export function closeQty(p: Position, c: number, price: number, why: string, market = false) {
-  const pl = (price - p.px) * 100 * c; T.realized += pl;
-  send('SELL_TO_CLOSE', p, c, market ? null : price);
-  const img = app.engine?.screenshot() ?? null;
-  if (live()) pendingShots.push({ sym: occ(p.k, p.cp, p.ex), t: Date.now(), img, why, tag: p.tag || '' });
-  else { T.journal.unshift({ id: uid(), name: cname(p), q: c, entry: p.px, exit: price, pl, why, tag: p.tag || '', tin: p.tin || Date.now(), tout: Date.now(), img }); saveJ(); } p.q -= c; if (!p.q) T.pos.splice(T.pos.indexOf(p), 1); return pl;
+  const pl = (price - p.px) * 100 * c, sym = occ(p.k, p.cp, p.ex);
+  if (live()) {
+    if (Date.now() - (pendingClose[sym] || 0) < 20000) return pl; pendingClose[sym] = Date.now();
+    send('SELL_TO_CLOSE', p, c, market ? null : price); pendingShots.push({ sym, t: Date.now(), img: app.engine?.screenshot() ?? null, why, tag: p.tag || '' }); return pl;
+  }
+  T.realized += pl;
+  T.journal.unshift({ id: uid(), name: cname(p), q: c, entry: p.px, exit: price, pl, why, tag: p.tag || '', tin: p.tin || Date.now(), tout: Date.now(), img: app.engine?.screenshot() ?? null }); saveJ(); p.q -= c; if (!p.q) T.pos.splice(T.pos.indexOf(p), 1); return pl;
 }
 // Every buy goes through here: ticket, one-click buttons and hotkeys. Same contract = add to the position (one stop for all).
 export function placeBuy(o: { k: number; cp: 'C' | 'P'; ex: number; n: number; l: number; r: Risk | null; tag: string }): string | { p: Position; added: boolean } {
   if (T.locked) return 'Daily loss limit reached. New orders are blocked until you reset the day in Risk settings.';
   if (T.RC.mt > 0 && T.trades >= T.RC.mt) return `You've used all ${T.RC.mt} trades for today (Risk settings).`;
   if (o.n > T.RC.max) return `Max ${T.RC.max} contracts per order (Risk settings).`;
-  send('BUY_TO_OPEN', o, o.n, o.l); T.trades++;
+  if (live()) {
+    const cost = o.n * o.l * 100, av = T.acct?.available ?? T.acct?.buyingPower;
+    if (av != null && cost > av) return `Not enough cash: this costs ${money(cost)} and Schwab shows ${money(av)} available.`;
+    pendingRisk[occ(o.k, o.cp, o.ex)] = { r: o.r, tag: o.tag }; send('BUY_TO_OPEN', o, o.n, o.l); T.trades++; return { p: null as any, added: false, sent: true } as any;
+  }
+  T.trades++;
   const h = held(o);
   if (h) {
     const q = h.q + o.n; h.px = (h.px * h.q + o.l * o.n) / q;
@@ -109,7 +161,8 @@ export function placeBuy(o: { k: number; cp: 'C' | 'P'; ex: number; n: number; l
   const p: Position = { id: uid(), k: o.k, cp: o.cp, ex: o.ex, q: o.n, px: o.l, u0: { und: undPx('und'), spy: undPx('spy') }, r: o.r, tag: o.tag || '', tin: Date.now() };
   if (p.r) p.r.best = meas(p); T.pos.push(p); return { p, added: false };
 }
-export const fillMsg = (res: { p: Position; added: boolean }, n: number, l: number) => {
+export const fillMsg = (res: { p: Position; added: boolean; sent?: boolean }, n: number, l: number) => {
+  if (res.sent) return `Sending ${n} @ ${f2(l)} to Schwab…`;
   const p = res.p, st = p.r && p.r.sl != null ? ` Loss at stop: ${money(plAt(p, p.r.sl))}.` : '';
   return res.added ? `Added ${n} → ${p.q} ${cname(p)} @ avg ${f2(p.px)}.${st}` : `Bought ${n} ${cname(p)} @ ${f2(l)}.${st}`;
 };

@@ -127,6 +127,7 @@ export class ChartEngine {
     inst._s = {};
     for (const [k, [lab, col]] of Object.entries(def.lines)) {
       const o: any = { priceLineVisible: false, lastValueVisible: !def.ov || !!def.titles, title: def.titles ? lab : '', crosshairMarkerVisible: false, visible: !inst.hide };
+      if (def.step) o.autoscaleInfoProvider = () => null; // level lines (PDH, pivots...) shouldn't squash the candles
       if (def.vol) o.priceScaleId = 'vol';
       inst._s[k] = col === 'hist' ? ch.addHistogramSeries({ ...o, priceFormat: def.vol ? { type: 'volume' } : { type: 'price', precision: 2, minMove: 0.01 } })
         : ch.addLineSeries({ ...o, color: inst.c[k] || col, lineWidth: k === 'v' && inst.id === 'vwap' ? 2 : 1.5, lineType: def.step ? 1 : 0, lineStyle: def.step ? 2 : 0 });

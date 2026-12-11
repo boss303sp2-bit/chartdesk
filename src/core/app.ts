@@ -14,7 +14,7 @@ export const CSDEF = {
   up: '#089981', dn: '#f23645', bUp: '#089981', bDn: '#f23645', wUp: '#089981', wDn: '#f23645', border: true, wick: true,
   pline: true, countdown: true, ohlc: true, chg: true, ivals: true,
   tzMode: 'local' as 'local' | 'et' | 'utc', eth: true, sbreaks: false,
-  bg: '', bg2: '', gridC: '', textC: '', fs: 12, grid: true, vgrid: true, ch: 0, chStyle: 2, chC: '', wm: false, bs: 7,
+  bg: '', bg2: '', gridC: '', textC: '', fs: 12, grid: true, vgrid: true, ch: 0, chStyle: 2, chC: '', wm: false, bs: 11,
   slC: '#f23645', tpC: '#089981', enC: '#2962ff', alC: '#ff9800', // stop, target, entry and alert lines
   src: 'sim' as 'sim' | 'schwab', helper: 'http://localhost:8787', live: false,
 };
@@ -49,7 +49,7 @@ export const app = {
     { u: uid(), id: 'ema', p: { len: 9, src: 'close' }, c: {} }, { u: uid(), id: 'keys', p: { orm: 15 }, c: {} },
     { u: uid(), id: 'rsi', p: { len: 14, ob: 70, os: 30 }, c: {} },
   ]) as IndInst[],
-  CS: { ...CSDEF, ...load('cs', {}) } as ChartSettings,
+  CS: (() => { const c = { ...CSDEF, ...load('cs', {}) }; if (c.bs === 7) c.bs = 11; return c; })() as ChartSettings,
   ui: {
     panel: load('panel', 'wl') as 'wl' | 'alerts' | 'tree', panelOpen: load('panelOpen', true),
     bpTab: load('bpTab', 'pos') as 'pos' | 'chain' | 'graph' | 'jr' | 'log', bpSize: load('bpSize', 'normal') as 'min' | 'normal' | 'max', bpH: load('bpH', 300),

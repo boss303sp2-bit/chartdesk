@@ -1,6 +1,8 @@
 import { app, bump, toast, useApp } from '../core/app';
 import { BASE_TFS, parseTf, tfLabel } from '../core/bars';
 import { f2, save } from '../core/util';
+import { live, T } from '../core/trading';
+const ago = (iso: string) => { const s = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000)); return s < 60 ? s + 's ago' : s < 3600 ? Math.floor(s / 60) + 'm ago' : Math.floor(s / 3600) + 'h ago'; };
 import { Ic } from './Icons';
 import { closeMenu, openMenu } from './Menu';
 
@@ -42,7 +44,7 @@ export function TopBar() {
     <button className="tb" aria-label="Bar replay" aria-pressed={ui.replay.on || ui.replay.pick} onClick={() => { if (!e) return; if (e.rp.on || e.rp.pick) e.exitReplay(); else { ui.view = 'chart'; e.pickReplay(); } }}><Ic n="replay" s={20} /><span className="lbl">Replay</span></button>
     <button className="tb" aria-label="Chart settings" title="Chart settings" onClick={() => { ui.modal = { type: 'chart' }; bump(); }}><Ic n="gear" s={20} /></button>
     <button className="tb" aria-label="Fullscreen chart" title="Fullscreen chart (Shift+F)" onClick={() => setFocus(!ui.focus)}><Ic n={ui.focus ? 'unfull' : 'full'} s={20} /></button>
-    <span className="qt"><span className="p num">{s ? f2(s.px) : '—'}</span><span className={'num ' + (c >= 0 ? 'up' : 'dn')}>{s && s.prev ? `${c >= 0 ? '+' : ''}${f2(c)} (${f2((c / s.prev) * 100)}%)` : ''}</span><span className="pill">{app.feed.status}{app.CS.live && app.feed.kind === 'schwab' ? ' · LIVE ORDERS' : ''}</span></span>
+    <span className="qt"><span className="p num">{s ? f2(s.px) : '—'}</span><span className={'num ' + (c >= 0 ? 'up' : 'dn')}>{s && s.prev ? `${c >= 0 ? '+' : ''}${f2(c)} (${f2((c / s.prev) * 100)}%)` : ''}</span><span className="pill" title={T.stream ? `Quotes received: ${T.stream.quotes}${T.stream.error ? ' · ' + T.stream.error : ''}` : ''}>{app.feed.status}{app.feed.kind === 'schwab' && T.stream ? (T.stream.last ? ` · last tick ${ago(T.stream.last)}` : ' · no ticks yet') : ''}{live() ? ' · LIVE ORDERS' : ''}</span></span>
   </header>;
 }
 
