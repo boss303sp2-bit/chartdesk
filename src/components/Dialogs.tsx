@@ -9,6 +9,7 @@ import { f2, load, money, save, uid } from '../core/util';
 import { Ic } from './Icons';
 import { ColorBtn } from './ColorPicker';
 import { switchSym } from './Panels';
+import { EXT, FILL, TD, TXT } from '../chart/drawings';
 
 const close = () => { app.ui.modal = null; bump(); };
 function Shell({ title, children, foot, onSubmit, wide }: { title: ReactNode; children: ReactNode; foot?: ReactNode; onSubmit?: () => void; wide?: boolean }) {
@@ -105,6 +106,42 @@ function AlertDlg({ price, op, msg }: { price: number; op?: string; msg?: string
 function TextDlg({ id }: { id: string }) {
   const e = app.engine, d = e?.draws.find((x: any) => x.id === id), [t, setT] = useState(d?.text || '');
   return <Shell title="Text" onSubmit={() => { if (d) { d.text = t.trim() || 'Text'; e.persist(); } close(); }} foot={<Foot />}><div className="frm"><div className="full"><label htmlFor="tTxt">Text</label><input id="tTxt" autoFocus maxLength={120} value={t} onChange={(ev) => setT(ev.target.value)} /></div></div></Shell>;
+}
+
+// Drawing settings (right-click → Settings…): style, text and exact coordinates. Changes show live; Cancel puts it back.
+function DrawSettings({ id }: { id: string }) {
+  const e = app.engine, d = e?.draws.find((x: any) => x.id === id);
+  const [snap] = useState(() => (d ? JSON.stringify(e.strip(d)) : '')), [tab, setTab] = useState('style'), [, re] = useState(0);
+  if (!d) return null;
+  const upd = (fn: (z: any) => void) => { fn(d); e.persist(); e.renderAvwaps(); re((x) => x + 1); };
+  const cancel = () => { Object.assign(d, JSON.parse(snap)); e.persist(); e.renderAvwaps(); close(); };
+  const txt = TXT.includes(d.type), tabs: [string, string][] = [['style', 'Style'], ...(txt ? [['text', 'Text'] as [string, string]] : []), ['coords', 'Coordinates'], ['vis', 'Visibility']];
+  return <div className="modal" onClick={(ev) => ev.target === ev.currentTarget && cancel()}><form className="mbox wide" onSubmit={(ev) => { ev.preventDefault(); e.pushUndo(); close(); }}>
+    <div className="mh"><span>{TD[d.type]?.[0] || 'Drawing'}</span><button type="button" className="ib sm" aria-label="Close" onClick={cancel}><Ic n="x" s={20} /></button></div>
+    <div className="mb"><div className="tvset">
+      <nav>{tabs.map(([k, l]) => <button type="button" key={k} aria-pressed={tab === k} onClick={() => setTab(k)}>{l}</button>)}</nav>
+      <div className="rows">
+        {tab === 'style' && <>
+          <div className="row"><span>Line</span><span className="pair"><ColorBtn label="Line colour" value={d.color} onChange={(c) => upd((z) => (z.color = c))} />
+            <select aria-label="Width" value={d.w || 1.5} onChange={(ev) => upd((z) => (z.w = +ev.target.value))}>{[1, 1.5, 2, 3, 4].map((w) => <option key={w} value={w}>{w}px</option>)}</select>
+            <select aria-label="Style" value={d.dash || 0} onChange={(ev) => upd((z) => (z.dash = +ev.target.value))}><option value={0}>Solid</option><option value={1}>Dashed</option><option value={2}>Dotted</option></select></span></div>
+          {EXT.includes(d.type) && <div className="row"><span>Extend</span><select value={d.ext || 'none'} onChange={(ev) => upd((z) => (z.ext = ev.target.value))}><option value="none">No</option><option value="right">Right</option><option value="left">Left</option><option value="both">Both</option></select></div>}
+          {FILL.includes(d.type) && <div className="row"><span>Background</span><span className="pair"><input type="checkbox" aria-label="Background" checked={d.fill !== false} onChange={(ev) => upd((z) => (z.fill = ev.target.checked))} /><ColorBtn label="Background colour" value={d.fillC || ''} fallback={d.color} onChange={(c) => upd((z) => { z.fillC = c; z.fill = true; })} /></span></div>}
+          {!txt && ['fib', 'fibext', 'gann', 'xabcd', 'abcd', 'measure', 'daterange'].includes(d.type) && <div className="row"><span>Labels</span><ColorBtn label="Label colour" value={d.textC || ''} fallback={d.color} onChange={(c) => upd((z) => (z.textC = c))} /></div>}
+          <div className="row"><span>Lock</span><input type="checkbox" aria-label="Lock" checked={!!d.lock} onChange={(ev) => upd((z) => (z.lock = ev.target.checked))} /></div>
+        </>}
+        {tab === 'text' && <>
+          <div className="row"><span>Text colour</span><ColorBtn label="Text colour" value={d.textC || ''} fallback={d.color} onChange={(c) => upd((z) => (z.textC = c))} /></div>
+          <div className="row col"><textarea aria-label="Text" rows={4} maxLength={300} value={d.text || ''} onChange={(ev) => upd((z) => (z.text = ev.target.value))} /></div>
+        </>}
+        {tab === 'coords' && d.pts.map((p: any, i: number) => <div className="row" key={i}><span>{d.pts.length > 1 ? `Point ${i + 1}` : 'Price'}</span>
+          <span className="pair"><input type="number" step="0.01" aria-label={`Point ${i + 1} price`} value={Math.round(p.p * 100) / 100} onChange={(ev) => { const v = +ev.target.value; if (v > 0) upd(() => (p.p = v)); }} />
+          {TD[d.type]?.[2] !== 1 || d.type === 'vline' ? <small className="mute">{new Date((p.t - (-new Date().getTimezoneOffset() * 60)) * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</small> : null}</span></div>)}
+        {tab === 'vis' && <div className="row"><span>Show on chart</span><input type="checkbox" aria-label="Show on chart" checked={!d.hide} onChange={(ev) => upd((z) => (z.hide = !ev.target.checked))} /></div>}
+      </div>
+    </div></div>
+    <div className="mf"><button type="button" className="btn" onClick={cancel}>Cancel</button><button className="btn pri">Ok</button></div>
+  </form></div>;
 }
 
 // TradingView-style settings: tabs on the left, rows of "label · control" on the right.
@@ -214,6 +251,7 @@ export function Dialogs() {
     case 'symbol': return <SymbolSearch mode={m.mode} />;
     case 'alert': return <AlertDlg price={m.price} op={m.op} msg={m.msg} />;
     case 'text': return <TextDlg id={m.id} />;
+    case 'draw': return <DrawSettings id={m.id} />;
     case 'chart': return <ChartSettings />;
     case 'risk': return <RiskSettings />;
     case 'position': return <PositionDlg id={m.id} />;

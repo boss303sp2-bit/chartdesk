@@ -9,6 +9,8 @@ import { ColorBtn } from './ColorPicker';
 import { EXT, FILL, PRICEL, TXT } from '../chart/drawings';
 import { Ic } from './Icons';
 import { FavBar } from './LeftToolbar';
+import { closeMenu, openMenuAt } from './Menu';
+import { IND } from '../core/indicators';
 import { setTf } from './TopBar';
 
 export function ChartView() {
@@ -17,7 +19,7 @@ export function ChartView() {
   const [tfq, setTfq] = useState<string | null>(null);
   useEffect(() => {
     const e = new ChartEngine({ chart: chart.current!, ov: ov.current!, wrap: wrap.current!, panes: panes.current!, legend: legend.current!, col: col.current! });
-    app.engine = e; e.makeMain(); e.reload(true); e.applyWm(); e.setScale(app.ui.sc.mode, app.ui.sc.auto); bump();
+    app.engine = e; e.onContext = chartMenu; e.makeMain(); e.reload(true); e.applyWm(); e.setScale(app.ui.sc.mode, app.ui.sc.auto); bump();
     const theme = () => e.applySettings(); const mq = matchMedia('(prefers-color-scheme: dark)'); mq.addEventListener('change', theme);
     const mo = new MutationObserver(theme); mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     (window as any).__openTfq = (k: string) => setTfq(k);
@@ -66,6 +68,7 @@ export function ChartView() {
         {FILL.includes(sel.type) && <button className="fb" aria-pressed={sel.fill !== false} onClick={() => e.editSel((d) => (d.fill = d.fill === false))}>Fill</button>}
         {TXT.includes(sel.type) && <button className="fb" onClick={() => { ui.modal = { type: 'text', id: sel.id }; bump(); }}>Edit text</button>}
         {PRICEL.includes(sel.type) && <button className="fb" onClick={() => { const p = sel.pts[0].p; ui.modal = { type: 'alert', price: p, op: p > (app.feed.S[app.cur]?.px || 0) ? 'above' : 'below', msg: 'Line at ' + f2(p) }; bump(); }}>Add alert</button>}
+        <button className="ib sm" title="Settings" aria-label="Drawing settings" onClick={() => { ui.modal = { type: 'draw', id: sel.id }; bump(); }}><Ic n="gear" s={18} /></button>
         <button className="ib sm" title="Clone (or Ctrl+drag)" aria-label="Clone drawing" onClick={() => e.dupe(sel)}><Ic n="copy" s={18} /></button>
         <button className="ib sm" title="Lock" aria-label="Lock drawing" aria-pressed={!!sel.lock} onClick={() => e.editSel((d) => (d.lock = !d.lock))}><Ic n="lock" s={18} /></button>
         <button className="ib sm" title="Delete" aria-label="Delete drawing" onClick={() => e.delSel()}><Ic n="trash" s={20} /></button>
@@ -92,4 +95,43 @@ function BottomBar() {
     <button className="bt" aria-pressed={sc.mode === 1} title="Log scale" onClick={() => setSc(sc.mode === 1 ? 0 : 1, sc.auto)}>log</button>
     <button className="bt" aria-pressed={sc.auto} title="Auto-fit prices" onClick={() => setSc(sc.mode, !sc.auto)}>auto</button>
   </div>;
+}
+
+// Right-click menus, like TradingView: on a drawing, on an indicator (line, pane or legend row), or on empty chart
+function chartMenu(t: any, x: number, y: number) {
+  const e = app.engine, it = (label: string, fn: () => void, icon?: string, danger = false) => <button key={label} className={danger ? 'dng' : ''} onClick={() => { closeMenu(); fn(); }}>{icon ? <Ic n={icon} s={18} /> : <span style={{ width: 18 }} />}{label}</button>;
+  const sep = (k: string) => <hr key={k} className="msep" />;
+  if (t.kind === 'draw') {
+    const d = t.d, pl = PRICEL.includes(d.type);
+    return openMenuAt(x, y, () => [
+      it('Settings…', () => { app.ui.modal = { type: 'draw', id: d.id }; bump(); }, 'gear'),
+      sep('a'),
+      it('Clone', () => e.dupe(d), 'copy'),
+      it(d.lock ? 'Unlock' : 'Lock', () => e.editSel((z: any) => (z.lock = !z.lock)), 'lock'),
+      it('Hide', () => e.editSel((z: any) => { z.hide = true; e.setSel(null); }), 'eye'),
+      ...(pl ? [it('Add alert on this line', () => { const p = d.pts[0].p; app.ui.modal = { type: 'alert', price: p, op: p > (app.feed.S[app.cur]?.px || 0) ? 'above' : 'below', msg: 'Line at ' + f2(p) }; bump(); }, 'alarm')] : []),
+      sep('b'),
+      it('Remove', () => e.delSel(), 'trash', true),
+    ]);
+  }
+  if (t.kind === 'ind') {
+    const inst = t.inst;
+    return openMenuAt(x, y, () => [
+      <div key="h" className="mhd">{IND[inst.id]?.name || inst.id}</div>,
+      it('Settings…', () => { app.ui.modal = { type: 'settings', inst }; bump(); }, 'gear'),
+      it(inst.hide ? 'Show' : 'Hide', () => e.toggleInd(inst), 'eye'),
+      sep('a'),
+      it('Remove', () => e.removeInd(inst), 'trash', true),
+    ]);
+  }
+  const p = t.price as number | null;
+  openMenuAt(x, y, () => [
+    ...(p != null ? [it(`Add alert at ${f2(p)}`, () => { app.ui.modal = { type: 'alert', price: Math.round(p * 100) / 100, op: p > (app.feed.S[app.cur]?.px || 0) ? 'above' : 'below' }; bump(); }, 'alarm'), sep('a')] : []),
+    it('Indicators…', () => { app.ui.modal = { type: 'indicators' }; bump(); }, 'fx'),
+    it('Chart settings…', () => { app.ui.modal = { type: 'chart' }; bump(); }, 'gear'),
+    sep('b'),
+    it('Reset chart view', () => e.reload(true), 'full'),
+    ...(e.draws.length ? [it(`Remove ${e.draws.length} drawing${e.draws.length > 1 ? 's' : ''}`, () => e.clearAll(), 'trash', true)] : []),
+    ...(app.inds.length ? [it('Remove all indicators', () => { for (const i of app.inds.slice()) e.removeInd(i); }, 'trash', true)] : []),
+  ]);
 }

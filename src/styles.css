@@ -298,3 +298,9 @@ svg{display:block;flex:none}.up{color:var(--up)}.dn{color:var(--dn)}
 .ph.sm{min-height:36px;font-size:13px;padding-right:12px}
 .wpr{display:flex;justify-content:space-between;align-items:center;width:100%;padding:7px 12px;text-align:left;gap:8px}.wpr:hover{background:var(--hov)}
 .wpr small{display:block;color:var(--mute);font-size:11px;font-weight:400}.wpr>span:last-child{text-align:right}
+/* right-click menus */
+.menu .msep{border:0;border-top:1px solid var(--line);margin:4px 0}
+.menu .mhd{padding:6px 14px 4px;font-size:11px;font-weight:600;color:var(--mute);text-transform:uppercase;letter-spacing:.03em}
+.menu button.dng{color:var(--dn)}
+.tvset .row.col{display:block}.tvset textarea{width:100%;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink);padding:8px;font:inherit;resize:vertical}
+.tvset .mute{color:var(--mute);font-size:12px}

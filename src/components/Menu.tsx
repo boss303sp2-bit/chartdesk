@@ -4,6 +4,7 @@ import { useApp } from '../core/app';
 // A single popover menu for the whole app: openMenu(anchor, content) shows it under (or beside) a button.
 let setter: ((m: { r: DOMRect; side: boolean; node: () => ReactNode } | null) => void) | null = null;
 export const openMenu = (anchor: Element, node: () => ReactNode, side = false) => setter?.({ r: anchor.getBoundingClientRect(), side, node });
+export const openMenuAt = (x: number, y: number, node: () => ReactNode) => setter?.({ r: new DOMRect(x, y, 0, 0), side: false, node });
 export const closeMenu = () => setter?.(null);
 export let menuOpen = false;
 

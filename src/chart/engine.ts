@@ -248,12 +248,30 @@ export class ChartEngine {
   private g(): Ctx { return { ctx: this.ctx, X: this.X, Y: this.Y, t2l: this.t2l, bars: this.bars, tf: app.tf, PAL: this.PAL }; }
 
   // ---------- drawings ----------
-  private strip = (d: Drawing) => { const { _ai, _v, _o, ...o } = d as any; return o as Drawing; };
+  strip = (d: Drawing) => { const { _ai, _v, _o, ...o } = d as any; return o as Drawing; };
   persist() { save('draw.' + app.cur, this.draws.map(this.strip)); bump(); }
   pushUndo() { this.undoStack.push(JSON.stringify(this.draws.map(this.strip))); if (this.undoStack.length > 60) this.undoStack.shift(); }
   undo() { const s = this.undoStack.pop(); if (!s) return; this.draws = JSON.parse(s); this.setSel(null); this.persist(); this.renderAvwaps(); }
   clearAll() { if (!this.draws.length) return; this.pushUndo(); this.draws = []; this.setSel(null); this.persist(); this.renderAvwaps(); toast('Drawings removed. Undo brings them back.'); }
   setTool(k: string) { this.tool = k; this.pts = []; this.hover = null; this.brushing = false; this.el.wrap.classList.toggle('drawing', k !== 'cursor'); app.ui.hint = hintFor(k); if (k !== 'cursor') this.setSel(null); bump(); }
+  // Right-click: what is under the mouse? A drawing, an indicator line, or empty chart.
+  onContext: ((t: { kind: 'draw'; d: Drawing } | { kind: 'ind'; inst: IndInst } | { kind: 'chart'; price: number | null }, cx: number, cy: number) => void) | null = null;
+  private ctxMain(e: MouseEvent) {
+    if ((e.target as HTMLElement).closest('.float,.qbar,.tfq,.favbar,.banner')) return;
+    e.preventDefault(); if (this.tool !== 'cursor') { this.setTool('cursor'); return; }
+    // legend rows let clicks through to the chart, so find the row by position
+    const leg = [...this.el.legend.querySelectorAll('.lrow')].find((r) => { const b = r.getBoundingClientRect(), nm = r.querySelector('.nm')?.getBoundingClientRect(); return e.clientY >= b.top && e.clientY <= b.bottom && e.clientX >= b.left && e.clientX <= Math.max(b.left + 60, nm ? nm.right + 80 : 0); }), u = leg?.querySelector('[data-u]')?.getAttribute('data-u');
+    if (leg && u) { const inst = app.inds.find((i) => i.u === u); if (inst) return this.onContext?.({ kind: 'ind', inst }, e.clientX, e.clientY); }
+    const [x, y] = this.loc(e as any), g = this.g(), W = this.el.ov.clientWidth, H = this.el.ov.clientHeight;
+    const d = this.hideD ? null : hit(g, this.draws, x, y, 7, W, H, (xx) => this.chart.timeScale().coordinateToLogical(xx) as any);
+    if (d) { this.setSel(d); return this.onContext?.({ kind: 'draw', d }, e.clientX, e.clientY); }
+    const li = Math.round(this.chart.timeScale().coordinateToLogical(x) as any);
+    for (const inst of app.inds) {
+      if (!IND[inst.id].ov || inst.hide || !inst._d) continue;
+      for (const k of Object.keys(inst._d)) { const v = inst._d[k]?.[li]; if (v == null) continue; const yy = this.mainS?.priceToCoordinate(v); if (yy != null && Math.abs(yy - y) < 6) return this.onContext?.({ kind: 'ind', inst }, e.clientX, e.clientY); }
+    }
+    const p = this.mainS?.coordinateToPrice(y); this.onContext?.({ kind: 'chart', price: p == null ? null : (p as number) }, e.clientX, e.clientY);
+  }
   setSel(d: Drawing | null) { this.sel = d; if (d) this.color = d.color; bump(); }
   editSel(fn: (d: Drawing) => void) { if (!this.sel) return; this.pushUndo(); fn(this.sel); this.persist(); this.renderAvwaps(); }
   dupe(src: Drawing | null, shift = true) {
@@ -284,6 +302,8 @@ export class ChartEngine {
   private loc(e: PointerEvent | MouseEvent) { const r = this.el.wrap.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top] as [number, number]; }
   private bindPointer() {
     const ov = this.el.ov, wrap = this.el.wrap;
+    wrap.addEventListener('contextmenu', (e) => this.ctxMain(e));
+    this.el.panes.addEventListener('contextmenu', (e) => { const el = (e.target as HTMLElement).closest('.pc'), pn = this.panes.find((p) => p.el === el); if (!pn) return; e.preventDefault(); this.onContext?.({ kind: 'ind', inst: pn.inst }, e.clientX, e.clientY); });
     ov.addEventListener('pointermove', (e) => {
       if (this.tool === 'cursor') return; const p = this.toPt(...this.loc(e), this.tool !== 'brush' && this.magnet); this.hover = p;
       if (this.brushing && p) { const l = this.pts[this.pts.length - 1]; if (Math.hypot(this.X(p.t)! - this.X(l.t)!, this.Y(p.p)! - this.Y(l.p)!) > 3) this.pts.push(p); }
