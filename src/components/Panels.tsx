@@ -3,7 +3,7 @@ import { app, bump, persistUi, toast, useApp } from '../core/app';
 import { A, opTxt, saveAlerts } from '../core/alerts';
 import { RATIO } from '../core/feed';
 import { cname, exps, greeks, levelFor, quote, refreshChain } from '../core/options';
-import { bidOf, cmp, plAt, Position, T, toBE, totals, Trade, UNM } from '../core/trading';
+import { bidOf, cmp, plAt, Position, syncJournal, T, toBE, totals, Trade, UNM } from '../core/trading';
 import { f2, money, save } from '../core/util';
 import { TD } from '../chart/drawings';
 import { Ic } from './Icons';
@@ -132,8 +132,8 @@ function Journal() {
   const by: Record<string, Trade[]> = {}; for (const t of list) (by[t.tag || 'No tag'] = by[t.tag || 'No tag'] || []).push(t);
   const card = (l: string, v: string, c = '') => <div><small>{l}</small><b className={'num ' + c}>{v}</b></div>;
   return <div className="bv"><div className="pb">
-    <div className="chips"><button className="chip" aria-pressed={jf === 'today'} onClick={() => setJf('today')}>Today</button><button className="chip" aria-pressed={jf === 'all'} onClick={() => setJf('all')}>All time</button><span className="sp" /><button className="chip" onClick={copy}>Copy CSV</button></div>
-    {!list.length ? <p className="empty">No closed trades yet. Every close is logged here with a chart snapshot.</p> : <>
+    <div className="chips"><button className="chip" aria-pressed={jf === 'today'} onClick={() => setJf('today')}>Today</button><button className="chip" aria-pressed={jf === 'all'} onClick={() => setJf('all')}>All time</button><span className="sp" />{app.feed.kind === 'schwab' && <button className="chip" onClick={() => { syncJournal(true); toast('Syncing trades from Schwab…'); }}>Sync from Schwab</button>}<button className="chip" onClick={copy}>Copy CSV</button></div>
+    {!list.length ? <p className="empty">No closed trades yet. Every close is logged here with a chart snapshot. With Schwab connected, trades from thinkorswim and the Schwab app are imported too.</p> : <>
       <div className="stats">{card('Trades', String(list.length))}{card('Win rate', Math.round((W.length / list.length) * 100) + '%')}{card('Net P/L', money(net), net >= 0 ? 'up' : 'dn')}{card('Profit factor', sl ? (sw / -sl).toFixed(2) : '—')}
         {card('Avg win', W.length ? money(sw / W.length) : '—', 'up')}{card('Avg loss', Ls.length ? money(sl / Ls.length) : '—', 'dn')}{card('Best', money(Math.max(...list.map((t) => t.pl))), 'up')}{card('Worst', money(Math.min(...list.map((t) => t.pl))), 'dn')}</div>
       <table className="jt"><thead><tr><th>Setup</th><th>Trades</th><th>Win %</th><th>Net</th></tr></thead><tbody>{Object.entries(by).map(([k, a]) => [k, a, a.reduce((s, t) => s + t.pl, 0)] as [string, Trade[], number]).sort((a, b) => b[2] - a[2]).map(([k, a, n]) =>

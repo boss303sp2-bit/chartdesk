@@ -34,3 +34,23 @@ jobs:
           releaseBody: 'Download the -setup.exe below and run it to install ChartDesk on Windows.'
           releaseDraft: false
           prerelease: false
+
+  helper:
+    # Packages the Schwab helper as a single ChartDesk-Helper.exe and adds it to the same release.
+    needs: windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r server/requirements.txt pyinstaller
+      - name: Build ChartDesk-Helper.exe
+        run: pyinstaller --onefile --name ChartDesk-Helper --collect-all schwab --collect-submodules uvicorn --collect-submodules websockets server/helper.py
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          gh release upload "app-v${VERSION}-${{ github.run_number }}" dist/ChartDesk-Helper.exe server/config.example.json --clobber

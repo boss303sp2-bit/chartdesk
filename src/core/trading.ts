@@ -18,6 +18,7 @@ export const T = {
   journal: load('journal', []) as Trade[],
   tags: load('tags', ['Breakout', 'Pullback', 'Reversal', 'Range', 'News']) as string[], tag: load('curTag', ''),
   qq: load('qq', 1),
+  sx: load('scalp', { ex: 0, otm: 0 }) as { ex: number; otm: number }, // hotkey expiry index and strikes out of the money
 };
 export const UNIT: Record<Mode, string> = { und: 'pts', spy: 'pts', prem: '%' };
 export const UNM: Record<Mode, string> = { und: 'SPX', spy: 'SPY', prem: 'option' };
@@ -57,6 +58,30 @@ function send(side: 'BUY_TO_OPEN' | 'SELL_TO_CLOSE', p: { k: number; cp: string;
     .catch(() => toast('Could not reach the helper. The order was not sent.'));
 }
 
+// ---- journal sync: every fill in the Schwab account becomes a round-trip trade (first in, first out) ----
+const pendingShots: { sym: string; t: number; img: string | null; why: string; tag: string }[] = [];
+const occName = (s: string) => { const m = /^(\S+)\s+(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/.exec(s || ''); return m ? `${m[1]} ${+m[3]}/${+m[4]} ${+m[6] / 1000}${m[5]}` : s; };
+let lastSync = 0;
+export async function syncJournal(force = false) {
+  if (app.feed.kind !== 'schwab' || (!force && Date.now() - lastSync < 60000)) return; lastSync = Date.now();
+  try {
+    const j = await (await fetch(`${app.CS.helper}/trades?days=60`)).json(), open: Record<string, any[]> = {}, made: Trade[] = [];
+    for (const f of j.fills || []) {
+      const q = (open[f.symbol] = open[f.symbol] || []), mult = f.asset === 'OPTION' ? 100 : 1, t = Date.parse(f.time) || Date.now();
+      let left = f.qty;
+      while (f.effect !== 'OPENING' && left > 0 && q.length && q[0].side !== f.side) {   // this fill closes earlier ones
+        const o = q[0], n = Math.min(o.qty, left), pl = (o.side === 'BUY' ? f.price - o.price : o.price - f.price) * mult * n;
+        const shot = pendingShots.find((x) => x.sym === f.symbol && Math.abs(x.t - t) < 15 * 60000);
+        made.push({ id: `sch-${f.id}-${o.id}`, name: occName(f.symbol), q: n, entry: o.price, exit: f.price, pl, why: shot?.why || (o.side === 'BUY' ? 'Sold' : 'Bought back'), tag: shot?.tag || '', tin: o.t, tout: t, img: shot?.img ?? null });
+        o.qty -= n; left -= n; if (!o.qty) q.shift();
+      }
+      if (left > 0 && f.effect !== 'CLOSING') q.push({ id: f.id, side: f.side, qty: left, price: f.price, t }); // a close whose open is older than 60 days is skipped
+    }
+    const have = new Set(T.journal.map((x) => x.id)), add = made.filter((x) => !have.has(x.id));
+    if (add.length) { T.journal = [...add, ...T.journal].sort((a, b) => b.tout - a.tout); saveJ(); bump(); }
+  } catch { /* helper offline: try again next minute */ }
+}
+
 function saveJ() {
   let n = 0; T.journal = T.journal.slice(0, 500).map((t) => (t.img && ++n > 30 ? { ...t, img: null } : t));
   try { localStorage.setItem('cd.journal', JSON.stringify(T.journal)); } catch { save('journal', T.journal.map((t) => ({ ...t, img: null }))); }
@@ -64,8 +89,9 @@ function saveJ() {
 export function closeQty(p: Position, c: number, price: number, why: string, market = false) {
   const pl = (price - p.px) * 100 * c; T.realized += pl;
   send('SELL_TO_CLOSE', p, c, market ? null : price);
-  T.journal.unshift({ id: uid(), name: cname(p), q: c, entry: p.px, exit: price, pl, why, tag: p.tag || '', tin: p.tin || Date.now(), tout: Date.now(), img: app.engine?.screenshot() ?? null });
-  saveJ(); p.q -= c; if (!p.q) T.pos.splice(T.pos.indexOf(p), 1); return pl;
+  const img = app.engine?.screenshot() ?? null;
+  if (live()) pendingShots.push({ sym: occ(p.k, p.cp, p.ex), t: Date.now(), img, why, tag: p.tag || '' });
+  else { T.journal.unshift({ id: uid(), name: cname(p), q: c, entry: p.px, exit: price, pl, why, tag: p.tag || '', tin: p.tin || Date.now(), tout: Date.now(), img }); saveJ(); } p.q -= c; if (!p.q) T.pos.splice(T.pos.indexOf(p), 1); return pl;
 }
 // Every buy goes through here: ticket, one-click buttons and hotkeys. Same contract = add to the position (one stop for all).
 export function placeBuy(o: { k: number; cp: 'C' | 'P'; ex: number; n: number; l: number; r: Risk | null; tag: string }): string | { p: Position; added: boolean } {
@@ -87,11 +113,18 @@ export const fillMsg = (res: { p: Position; added: boolean }, n: number, l: numb
   const p = res.p, st = p.r && p.r.sl != null ? ` Loss at stop: ${money(plAt(p, p.r.sl))}.` : '';
   return res.added ? `Added ${n} → ${p.q} ${cname(p)} @ avg ${f2(p.px)}.${st}` : `Bought ${n} ${cname(p)} @ ${f2(l)}.${st}`;
 };
+// One-click / hotkey buy: SPY at your chosen expiry and distance out of the money, at the ask, default stop attached.
+export const scalpStrike = (cp: 'C' | 'P') => { const atm = Math.round(undPx('spy')); return cp === 'C' ? atm + T.sx.otm : atm - T.sx.otm; };
 export function scalp(cp: 'C' | 'P') {
-  const k = Math.round(undPx('spy')), q = quote(k, cp === 'C', 0);
-  const res = placeBuy({ k, cp, ex: 0, n: T.qq, l: q.ask, r: defaultRisk(cp, q.ask), tag: T.tag });
+  const ex = Math.min(T.sx.ex, exps.length - 1), k = scalpStrike(cp), q = quote(k, cp === 'C', ex);
+  const res = placeBuy({ k, cp, ex, n: T.qq, l: q.ask, r: defaultRisk(cp, q.ask), tag: T.tag });
   if (typeof res === 'string') toast(res); else toast(fillMsg(res, T.qq, q.ask) + (live() ? '' : ' (practice)'));
   bump();
+}
+// Sell (close) the most recently opened position at the bid.
+export function sellLast() {
+  const p = T.pos[T.pos.length - 1]; if (!p) return toast('No open positions.');
+  const b = bidOf(p), q = p.q, pl = closeQty(p, q, b, 'Manual', true); toast(`Sold ${q} ${cname(p)} @ ${f2(b)} (${money(pl)})`); bump();
 }
 export function flatten() {
   if (!T.pos.length) return toast('No open positions.');

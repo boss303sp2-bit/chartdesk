@@ -22,8 +22,15 @@ from schwab.auth import easy_client
 from schwab.streaming import StreamClient
 from schwab.orders.options import option_buy_to_open_limit, option_sell_to_close_limit, option_sell_to_close_market
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-CFG = json.load(open(os.path.join(HERE, 'config.json')))
+# Next to the .exe when packaged, next to this file when run with Python.
+HERE = os.path.dirname(sys.executable) if getattr(sys, 'frozen', False) else os.path.dirname(os.path.abspath(__file__))
+try:
+    CFG = json.load(open(os.path.join(HERE, 'config.json')))
+except FileNotFoundError:
+    print('config.json is missing. Put it in this folder:', HERE)
+    print('It needs your Schwab app_key, app_secret and callback_url (see config.example.json).')
+    input('Press Enter to close.'); sys.exit(1)
+PORT = 8787
 DEBUG = False
 
 # Indexes need a "$" on Schwab: SPX -> $SPX
@@ -140,6 +147,28 @@ async def chain(symbol: str, date: str):
                     'bid': o.get('bid', 0), 'ask': o.get('ask', 0), 'delta': o.get('delta'), 'gamma': o.get('gamma'),
                     'theta': o.get('theta'), 'vega': o.get('vega'), 'iv': o.get('volatility')}
     return out
+
+
+@app.get('/trades')
+async def trades(days: int = 30):
+    """Every fill in the account (from thinkorswim, the Schwab app or ChartDesk), oldest first, for the journal."""
+    c = state['client']; end = dt.datetime.now(dt.timezone.utc)
+    r = await c.get_transactions(state['account'], start_date=end - dt.timedelta(days=days), end_date=end,
+                                 transaction_types=[c.Transactions.TransactionType.TRADE])
+    out = []
+    for t in r.json() or []:
+        items = t.get('transferItems', [])
+        fees = sum(abs(i.get('cost', 0)) for i in items if (i.get('instrument') or {}).get('assetType') == 'CURRENCY')
+        for i in items:
+            ins = i.get('instrument') or {}
+            if ins.get('assetType') not in ('OPTION', 'EQUITY', 'ETF', 'COLLECTIVE_INVESTMENT'): continue
+            amt = float(i.get('amount', 0))
+            if not amt: continue
+            out.append({'id': f"{t.get('activityId')}-{ins.get('symbol')}", 'time': t.get('time') or t.get('tradeDate'), 'symbol': ins.get('symbol'),
+                        'asset': ins.get('assetType'), 'qty': abs(amt), 'price': float(i.get('price', 0)), 'side': 'BUY' if amt > 0 else 'SELL',
+                        'effect': i.get('positionEffect'), 'fees': fees})
+    out.sort(key=lambda x: x['time'] or '')
+    return {'fills': out}
 
 
 @app.post('/order')

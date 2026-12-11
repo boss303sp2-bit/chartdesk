@@ -10,16 +10,19 @@ const modelIv = (S: number, K: number) => 0.13 + 0.9 * Math.abs(Math.log(K / S))
 export interface Expiry { lbl: string; dte: number; date: Date; iso: string }
 const DN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 export const exps: Expiry[] = (() => {
+  // the next 6 trading days (0DTE through 5 days out), then one and two weeks out
   const out: Expiry[] = [], d = new Date();
-  for (let n = 0; out.length < 5 && n < 30; n++, d.setDate(d.getDate() + 1)) {
+  for (let n = 0, td = 0; out.length < 8 && n < 40; n++, d.setDate(d.getDate() + 1)) {
     const w = d.getDay(); if (w === 0 || w === 6) continue;
-    if (out.length < 3 || (n >= 7 && out.length === 3) || (n >= 14 && out.length === 4)) {
+    if (td < 6 || (n >= 7 && out.length === 6) || (n >= 14 && out.length === 7)) {
       const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
       out.push({ lbl: `${n === 0 ? '0DTE' : n + 'D'} · ${DN[w]} ${d.getMonth() + 1}/${d.getDate()}`, dte: n, date: new Date(d), iso });
     }
+    td++;
   }
   return out;
 })();
+export const expShort = (i: number) => exps[i]?.lbl.split(' · ')[0] ?? '';
 const T = (dte: number) => (dte === 0 ? 3 / 24 : dte) / 365;
 export const spy = () => app.feed.S.SPY?.px || 0;
 

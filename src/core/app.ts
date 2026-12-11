@@ -10,9 +10,20 @@ export const bump = () => { ver++; subs.forEach((f) => f()); };
 export const useApp = () => { useSyncExternalStore((cb) => { subs.add(cb); return () => subs.delete(cb); }, () => ver); return app; };
 
 export const CSDEF = {
-  up: '#089981', dn: '#f23645', border: true, wick: true, pline: true, countdown: true, ohlc: true, chg: true, ivals: true,
-  tzMode: 'local' as 'local' | 'et' | 'utc', eth: true, sbreaks: false, bg: '', grid: true, vgrid: true, ch: 0, wm: false,
+  // candles: body / border / wick colours for up and down bars
+  up: '#089981', dn: '#f23645', bUp: '#089981', bDn: '#f23645', wUp: '#089981', wDn: '#f23645', border: true, wick: true,
+  pline: true, countdown: true, ohlc: true, chg: true, ivals: true,
+  tzMode: 'local' as 'local' | 'et' | 'utc', eth: true, sbreaks: false,
+  bg: '', bg2: '', gridC: '', textC: '', fs: 12, grid: true, vgrid: true, ch: 0, chStyle: 2, chC: '', wm: false, bs: 7,
   src: 'sim' as 'sim' | 'schwab', helper: 'http://localhost:8787', live: false,
+};
+// Colour presets for the Settings dialog ("Template")
+export const CS_PRESETS: Record<string, Partial<typeof CSDEF>> = {
+  'TradingView': { up: '#089981', dn: '#f23645', bUp: '#089981', bDn: '#f23645', wUp: '#089981', wDn: '#f23645', bg: '', bg2: '', gridC: '', textC: '', border: true, wick: true },
+  'Classic teal/red': { up: '#26a69a', dn: '#ef5350', bUp: '#26a69a', bDn: '#ef5350', wUp: '#26a69a', wDn: '#ef5350', bg: '', bg2: '', gridC: '', textC: '' },
+  'Midnight': { up: '#2962ff', dn: '#e91e63', bUp: '#2962ff', bDn: '#e91e63', wUp: '#5b7cff', wDn: '#f06292', bg: '#0b0e17', bg2: '#131a2e', gridC: '#1c2233', textC: '#9aa4bf' },
+  'Monochrome': { up: '#d1d4dc', dn: '#2a2e39', bUp: '#d1d4dc', bDn: '#787b86', wUp: '#d1d4dc', wDn: '#787b86', bg: '#000000', bg2: '', gridC: '#16181d', textC: '#9598a1' },
+  'Light': { up: '#089981', dn: '#f23645', bUp: '#089981', bDn: '#f23645', wUp: '#089981', wDn: '#f23645', bg: '#ffffff', bg2: '', gridC: '#f0f3fa', textC: '#131722' },
 };
 export type ChartSettings = typeof CSDEF;
 

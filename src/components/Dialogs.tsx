@@ -1,5 +1,5 @@
 import { ReactNode, useEffect, useState } from 'react';
-import { app, bump, CSDEF, makeFeed, persistInds, saveCS, toast, useApp } from '../core/app';
+import { app, bump, CS_PRESETS, CSDEF, makeFeed, persistInds, saveCS, toast, useApp } from '../core/app';
 import { addAlert } from '../core/alerts';
 import { INFO } from '../core/feed';
 import { IND, IndInst, OPTS, PL } from '../core/indicators';
@@ -83,32 +83,50 @@ function TextDlg({ id }: { id: string }) {
   return <Shell title="Text" onSubmit={() => { if (d) { d.text = t.trim() || 'Text'; e.persist(); } close(); }} foot={<Foot />}><div className="frm"><div className="full"><label htmlFor="tTxt">Text</label><input id="tTxt" autoFocus maxLength={120} value={t} onChange={(ev) => setT(ev.target.value)} /></div></div></Shell>;
 }
 
-type F = [string, string, 'bool' | 'color' | 'sel' | 'text', [string, string][]?];
-const CSF: [string, F[]][] = [
-  ['Data and trading', [['src', 'Data source', 'sel', [['sim', 'Sample prices'], ['schwab', 'Schwab (through the helper)']]], ['helper', 'Helper address', 'text'], ['live', 'Send real orders to Schwab (helper must be running)', 'bool']]],
-  ['Symbol', [['up', 'Up colour', 'color'], ['dn', 'Down colour', 'color'], ['border', 'Candle borders', 'bool'], ['wick', 'Candle wicks', 'bool'], ['pline', 'Last price line', 'bool'], ['countdown', 'Countdown to bar close', 'bool']]],
-  ['Status line', [['ohlc', 'OHLC values', 'bool'], ['chg', 'Bar change', 'bool'], ['ivals', 'Indicator values', 'bool']]],
-  ['Scales and time', [['tzMode', 'Time zone', 'sel', [['local', 'Your time zone'], ['et', 'New York (exchange)'], ['utc', 'UTC']]], ['eth', 'Extended hours', 'bool'], ['sbreaks', 'Session breaks', 'bool']]],
-  ['Appearance', [['bg', 'Background', 'sel', [['', 'Theme'], ['#131722', 'Night'], ['#000000', 'Black'], ['#ffffff', 'White'], ['#1e222d', 'Graphite']]], ['ch', 'Crosshair', 'sel', [['0', 'Normal'], ['1', 'Magnet']]], ['grid', 'Horizontal grid lines', 'bool'], ['vgrid', 'Vertical grid lines', 'bool'], ['wm', 'Symbol watermark', 'bool']]],
+// TradingView-style settings: tabs on the left, rows of "label · control" on the right.
+type Row = [string, string, 'bool' | 'color' | 'sel' | 'text' | 'num' | 'pair', any?];
+const BGS: [string, string][] = [['', 'Theme'], ['#131722', 'Night'], ['#0b0e17', 'Deep navy'], ['#000000', 'Black'], ['#1e222d', 'Graphite'], ['#ffffff', 'White']];
+const TABS: [string, string, Row[]][] = [
+  ['symbol', 'Symbol', [['up', 'Body', 'pair', 'dn'], ['border', 'Borders', 'bool'], ['bUp', 'Border colours', 'pair', 'bDn'], ['wick', 'Wicks', 'bool'], ['wUp', 'Wick colours', 'pair', 'wDn'], ['pline', 'Last price line', 'bool'], ['countdown', 'Countdown to bar close', 'bool'], ['bs', 'Bar spacing', 'num', [2, 30]]]],
+  ['status', 'Status line', [['ohlc', 'OHLC values', 'bool'], ['chg', 'Bar change', 'bool'], ['ivals', 'Indicator values', 'bool']]],
+  ['scales', 'Scales and time', [['tzMode', 'Time zone', 'sel', [['local', 'Your time zone'], ['et', 'New York (exchange)'], ['utc', 'UTC']]], ['eth', 'Extended hours', 'bool'], ['sbreaks', 'Session breaks', 'bool'], ['fs', 'Text size', 'sel', [['10', '10'], ['11', '11'], ['12', '12'], ['13', '13'], ['14', '14']]]]],
+  ['look', 'Appearance', [['bg', 'Background', 'sel', BGS], ['bg2', 'Gradient to', 'sel', [['', 'None'], ...BGS.slice(1)]], ['grid', 'Horizontal grid lines', 'bool'], ['vgrid', 'Vertical grid lines', 'bool'], ['gridC', 'Grid colour', 'color'], ['textC', 'Scale text colour', 'color'],
+    ['ch', 'Crosshair', 'sel', [['0', 'Normal'], ['1', 'Magnet']]], ['chStyle', 'Crosshair line', 'sel', [['0', 'Solid'], ['1', 'Dotted'], ['2', 'Dashed'], ['3', 'Large dashes']]], ['chC', 'Crosshair colour', 'color'], ['wm', 'Symbol watermark', 'bool']]],
+  ['data', 'Data and trading', [['src', 'Data source', 'sel', [['sim', 'Sample prices'], ['schwab', 'Schwab (through the helper)']]], ['helper', 'Helper address', 'text'], ['live', 'Send real orders to Schwab', 'bool']]],
 ];
 function ChartSettings() {
-  const [v, setV] = useState<any>({ ...app.CS }), set = (k: string, x: any) => setV({ ...v, [k]: x });
-  return <Shell title="Settings" onSubmit={() => {
+  const [v, setV] = useState<any>({ ...app.CS }), [tab, setTab] = useState('symbol'), set = (k: string, x: any) => setV((o: any) => ({ ...o, [k]: x }));
+  const rows = TABS.find((t) => t[0] === tab)![2];
+  const color = (k: string) => <input type="color" aria-label={k} value={v[k] || '#787b86'} onChange={(e) => set(k, e.target.value)} />;
+  return <Shell wide title="Settings" onSubmit={() => {
     const srcChanged = v.src !== app.CS.src || v.helper !== app.CS.helper;
     if (v.live && !app.CS.live) toast('Live orders are on. Every order asks you to confirm first.');
-    Object.assign(app.CS, { ...v, ch: +v.ch }); saveCS();
+    Object.assign(app.CS, { ...v, ch: +v.ch, chStyle: +v.chStyle, fs: +v.fs, bs: Math.max(2, Math.min(30, +v.bs || 7)) }); saveCS();
     if (srcChanged) { makeFeed(); app.engine.reload(true); }
     app.engine.applySettings(); close();
-  }} foot={<Foot extra={<button type="button" className="btn" style={{ marginRight: 'auto' }} onClick={() => setV({ ...CSDEF, src: v.src, helper: v.helper, live: v.live })}>Defaults</button>} />}>
-    <div className="frm">{CSF.map(([t, fs]) => <FieldGroup key={t} title={t} fs={fs} v={v} set={set} />)}</div>
+  }} foot={<Foot extra={<span className="preset"><label htmlFor="tpl">Template</label><select id="tpl" defaultValue="" onChange={(e) => { const p = CS_PRESETS[e.target.value]; if (p) setV((o: any) => ({ ...o, ...p })); }}>
+    <option value="" disabled>Choose…</option>{Object.keys(CS_PRESETS).map((k) => <option key={k}>{k}</option>)}</select>
+    <button type="button" className="btn" onClick={() => setV({ ...CSDEF, src: v.src, helper: v.helper, live: v.live })}>Defaults</button></span>} />}>
+    <div className="tvset">
+      <nav>{TABS.map(([k, l]) => <button type="button" key={k} aria-pressed={tab === k} onClick={() => setTab(k)}>{l}</button>)}</nav>
+      <div className="rows">
+        {tab === 'symbol' && <div className="prev" aria-hidden="true">{[[1, 30, 70, 20, 80], [0, 40, 75, 30, 85], [1, 45, 60, 35, 70], [1, 25, 50, 15, 58], [0, 30, 55, 22, 62], [1, 20, 40, 10, 48]].map(([up, o, c2, h, l], i) => {
+          const top = Math.min(o, c2), ht = Math.abs(c2 - o); const body = up ? v.up : v.dn, bd = up ? v.bUp : v.bDn, wk = up ? v.wUp : v.wDn;
+          return <span key={i} className="pc2"><i className="wk" style={{ top: h + '%', height: l - h + '%', background: v.wick ? wk : 'transparent' }} /><i className="bd" style={{ top: top + '%', height: ht + '%', background: app.ctype === 'hollow' && up ? 'transparent' : body, borderColor: v.border ? bd : body }} /></span>;
+        })}</div>}
+        {rows.map(([k, l, ty, op]) => <div className="row" key={k}>
+          <span>{l}</span>
+          {ty === 'bool' ? <input type="checkbox" aria-label={l} checked={!!v[k]} onChange={(e) => set(k, e.target.checked)} />
+            : ty === 'pair' ? <span className="pair"><small>Up</small>{color(k)}<small>Down</small>{color(op)}</span>
+            : ty === 'color' ? <span className="pair">{color(k)}<button type="button" className="x" onClick={() => set(k, '')}>Theme</button></span>
+            : ty === 'num' ? <input type="number" min={op[0]} max={op[1]} value={v[k]} onChange={(e) => set(k, e.target.value)} />
+            : ty === 'text' ? <input value={v[k]} onChange={(e) => set(k, e.target.value)} />
+            : <select value={String(v[k])} onChange={(e) => set(k, e.target.value)}>{op.map(([o, n]: [string, string]) => <option key={o} value={o}>{n}</option>)}</select>}
+        </div>)}
+        {tab === 'data' && <p className="rks">Live data needs the ChartDesk helper running on your PC. Real orders always ask you to confirm first.</p>}
+      </div>
+    </div>
   </Shell>;
-}
-function FieldGroup({ title, fs, v, set }: { title: string; fs: F[]; v: any; set: (k: string, x: any) => void }) {
-  return <><div className="full sh">{title}</div>{fs.map(([k, l, ty, op]) => ty === 'bool'
-    ? <div key={k}><label className="ck plain"><input type="checkbox" checked={!!v[k]} onChange={(e) => set(k, e.target.checked)} />{l}</label></div>
-    : ty === 'color' ? <div key={k}><label htmlFor={'cs-' + k}>{l}</label><input id={'cs-' + k} type="color" value={v[k]} onChange={(e) => set(k, e.target.value)} /></div>
-    : ty === 'text' ? <div key={k}><label htmlFor={'cs-' + k}>{l}</label><input id={'cs-' + k} value={v[k]} onChange={(e) => set(k, e.target.value)} /></div>
-    : <div key={k}><label htmlFor={'cs-' + k}>{l}</label><select id={'cs-' + k} value={String(v[k])} onChange={(e) => set(k, e.target.value)}>{op!.map(([o, n]) => <option key={o} value={o}>{n}</option>)}</select></div>)}</>;
 }
 function RiskSettings() {
   const RC = T.RC, [m, setM] = useState<Mode>(RC.mode), [d, setD] = useState({ ...RC.d }), [on, setOn] = useState(RC.on), [lim, setLim] = useState(String(RC.lim)), [mt, setMt] = useState(String(RC.mt)), [mx, setMx] = useState(String(RC.max));

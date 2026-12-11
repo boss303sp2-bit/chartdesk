@@ -61,6 +61,7 @@ svg{display:block;flex:none}.up{color:var(--up)}.dn{color:var(--dn)}
 .qbar{position:absolute;top:6px;right:82px;z-index:6;display:flex;gap:3px;align-items:center;background:color-mix(in srgb,var(--bg) 88%,transparent);border:1px solid var(--line);border-radius:6px;padding:3px}
 .qb{height:30px;min-width:30px;padding:0 6px;border-radius:4px;font-weight:600}.qb:hover{background:var(--hov)}
 .qbuy{height:30px;padding:0 9px;border-radius:4px;color:#fff;font-weight:600;font-size:13px;white-space:nowrap}.qbuy.c{background:var(--up)}.qbuy.p{background:var(--dn)}
+.qsel{height:30px;border:1px solid var(--line);border-radius:4px;background:var(--pop);font-size:12px;padding:0 2px}
 .qq{min-width:20px;text-align:center;font-weight:600}
 .tfq{position:absolute;left:50%;top:40%;transform:translate(-50%,-50%);z-index:8;display:flex;gap:10px;align-items:center;background:var(--pop);border:1px solid var(--line);border-radius:8px;padding:12px 14px;box-shadow:0 8px 24px rgb(0 0 0/.25);font-weight:600}
 .tfq input{width:96px;height:38px;font-size:18px;border:1px solid var(--line);border-radius:6px;background:var(--bg);padding:0 10px}
@@ -191,3 +192,22 @@ svg{display:block;flex:none}.up{color:var(--up)}.dn{color:var(--dn)}
   .clock{display:none}
 }
 .app.focus .panel,.app.focus .rs,.app.focus .bp{display:none!important}
+
+/* TradingView-style settings dialog */
+.tvset{display:grid;grid-template-columns:170px minmax(0,1fr);min-height:420px}
+.tvset nav{display:flex;flex-direction:column;border-right:1px solid var(--line);padding:6px 0}
+.tvset nav button{text-align:left;padding:10px 18px;font-size:14px}.tvset nav button:hover{background:var(--hov)}
+.tvset nav button[aria-pressed=true]{background:var(--actbg);color:var(--acc);font-weight:600}
+.tvset .rows{padding:8px 18px 14px}
+.tvset .row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:46px;border-bottom:1px solid var(--line)}
+.tvset .row>span:first-child{font-size:14px}
+.tvset select,.tvset input:not([type=checkbox]):not([type=color]){height:34px;border:1px solid var(--line);border-radius:6px;background:var(--bg);padding:0 8px;font-size:14px;max-width:220px}
+.tvset input[type=checkbox]{width:18px;height:18px;accent-color:var(--acc)}
+.tvset input[type=color]{width:34px;height:28px;border:1px solid var(--line);border-radius:4px;padding:2px;background:var(--bg)}
+.pair{display:flex;align-items:center;gap:6px}.pair small{color:var(--mute);font-size:12px}
+.prev{display:flex;gap:10px;justify-content:center;align-items:stretch;height:96px;margin:8px 0 6px;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--bg)}
+.pc2{position:relative;width:14px}.pc2 i{position:absolute;left:50%;transform:translateX(-50%)}.pc2 .wk{width:1px}.pc2 .bd{width:12px;border:1px solid;border-radius:1px;box-sizing:border-box}
+.preset{display:flex;gap:8px;align-items:center;margin-right:auto}.preset label{font-size:13px;color:var(--mute)}
+.preset select{height:38px;border:1px solid var(--line);border-radius:6px;background:var(--bg);padding:0 8px}
+@media(max-width:899px){.tvset{grid-template-columns:1fr}.tvset nav{flex-direction:row;overflow-x:auto;border-right:0;border-bottom:1px solid var(--line)}.tvset nav button{white-space:nowrap;padding:10px 12px}
+ .tvset select,.tvset input:not([type=checkbox]):not([type=color]){font-size:16px}.preset label{display:none}}

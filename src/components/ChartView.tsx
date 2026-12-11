@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { app, bump, toast, useApp } from '../core/app';
 import { parseTf, tz } from '../core/bars';
-import { quote } from '../core/options';
-import { flatten, scalp, T, undPx } from '../core/trading';
+import { expShort, exps, quote } from '../core/options';
+import { flatten, scalp, scalpStrike, sellLast, T, undPx } from '../core/trading';
 import { f2, save } from '../core/util';
 import { COLORS, ChartEngine } from '../chart/engine';
 import { EXT, FILL, PRICEL, TXT } from '../chart/drawings';
@@ -36,11 +36,16 @@ export function ChartView() {
       <div className="legend" ref={legend} />
       {ui.hint && (e?.tool !== 'cursor' || ui.replay.pick) && <div className="hint">{ui.hint}</div>}
       <div className="qbar">
+        <select className="qsel" aria-label="Hotkey expiry" title="Expiry for Call / Put buttons and Shift+C / Shift+P" value={T.sx.ex} onChange={(ev) => { T.sx.ex = +ev.target.value; save('scalp', T.sx); bump(); }}>
+          {exps.map((x, i) => <option key={x.iso} value={i}>{expShort(i)}</option>)}</select>
+        <select className="qsel" aria-label="Strikes out of the money" title="How far out of the money" value={T.sx.otm} onChange={(ev) => { T.sx.otm = +ev.target.value; save('scalp', T.sx); bump(); }}>
+          {[0, 1, 2, 3, 4, 5].map((n) => <option key={n} value={n}>{n ? `${n} OTM` : 'ATM'}</option>)}</select>
         <button className="qb" aria-label="Fewer contracts" onClick={() => { T.qq = Math.max(1, T.qq - 1); save('qq', T.qq); bump(); }}>−</button>
-        <span className="num qq">{T.qq}</span>
+        <span className="num qq" title="Contracts">{T.qq}</span>
         <button className="qb" aria-label="More contracts" onClick={() => { T.qq = Math.min(T.RC.max, T.qq + 1); save('qq', T.qq); bump(); }}>+</button>
-        <button className="qbuy c" title={`Buy ${T.qq} SPY ${k}C 0DTE at the ask (Shift+C)`} onClick={() => scalp('C')}>Call <span className="num">{k ? f2(quote(k, true, 0).ask) : ''}</span></button>
-        <button className="qbuy p" title={`Buy ${T.qq} SPY ${k}P 0DTE at the ask (Shift+P)`} onClick={() => scalp('P')}>Put <span className="num">{k ? f2(quote(k, false, 0).ask) : ''}</span></button>
+        <button className="qbuy c" title={`Buy ${T.qq} SPY ${scalpStrike('C')}C ${expShort(T.sx.ex)} at the ask (Shift+C)`} onClick={() => scalp('C')}>{scalpStrike('C')}C <span className="num">{k ? f2(quote(scalpStrike('C'), true, T.sx.ex).ask) : ''}</span></button>
+        <button className="qbuy p" title={`Buy ${T.qq} SPY ${scalpStrike('P')}P ${expShort(T.sx.ex)} at the ask (Shift+P)`} onClick={() => scalp('P')}>{scalpStrike('P')}P <span className="num">{k ? f2(quote(scalpStrike('P'), false, T.sx.ex).ask) : ''}</span></button>
+        <button className="qb" title="Sell the latest position at the bid (Shift+S)" onClick={sellLast}>Sell</button>
         <button className="qb" title="Close all positions (Shift+X)" onClick={flatten}>Flat</button>
       </div>
       {tfq !== null && <form className="tfq" onSubmit={(ev) => { ev.preventDefault(); const n = parseTf(tfq); setTfq(null); if (n) setTf(n); else toast('Type an interval like 7, 7m, 2h or 1d.'); }}>

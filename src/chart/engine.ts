@@ -46,15 +46,15 @@ export class ChartEngine {
   readPal() { this.PAL = { bg: probe('var(--bg)'), ink: probe('var(--ink)'), mute: probe('var(--mute)'), line: probe('var(--line)'), up: app.CS.up, dn: app.CS.dn }; }
   private fmtT = (t: number, o: Intl.DateTimeFormatOptions) => { try { const z = app.CS.tzMode === 'et' ? 'America/New_York' : app.CS.tzMode === 'utc' ? 'UTC' : undefined; return new Date((t - tz) * 1000).toLocaleString([], { timeZone: z, ...o }); } catch { return ''; } };
   baseOpts() {
-    const P = this.PAL, CS = app.CS;
+    const P = this.PAL, CS = app.CS, gc = CS.gridC || rgba(P.line, 0.6), cc = CS.chC || P.mute;
     return {
-      layout: { background: { color: CS.bg || P.bg }, textColor: P.mute, fontSize: 11, fontFamily: '-apple-system,BlinkMacSystemFont,Trebuchet MS,Roboto,sans-serif' },
-      grid: { vertLines: { color: rgba(P.line, 0.6), visible: CS.vgrid }, horzLines: { color: rgba(P.line, 0.6), visible: CS.grid } },
-      rightPriceScale: { borderColor: P.line, minimumWidth: 74 },
-      timeScale: { borderColor: P.line, timeVisible: true, secondsVisible: false, rightOffset: 10,
+      layout: { background: CS.bg2 ? { type: 'gradient', topColor: CS.bg || P.bg, bottomColor: CS.bg2 } : { type: 'solid', color: CS.bg || P.bg }, textColor: CS.textC || P.mute, fontSize: CS.fs, fontFamily: '-apple-system,BlinkMacSystemFont,"Segoe UI",Trebuchet MS,Roboto,sans-serif' },
+      grid: { vertLines: { color: gc, visible: CS.vgrid }, horzLines: { color: gc, visible: CS.grid } },
+      rightPriceScale: { borderColor: P.line, minimumWidth: 74, scaleMargins: { top: 0.08, bottom: 0.08 } },
+      timeScale: { borderColor: P.line, timeVisible: true, secondsVisible: false, rightOffset: 10, barSpacing: CS.bs, minBarSpacing: 1,
         tickMarkFormatter: (t: number, ty: number) => (ty === 0 ? this.fmtT(t, { year: 'numeric' }) : ty === 1 ? this.fmtT(t, { month: 'short' }) : ty === 2 ? this.fmtT(t, { day: 'numeric', month: 'short' }) : this.fmtT(t, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })) },
       localization: { timeFormatter: (t: number) => this.fmtT(t, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) },
-      crosshair: { mode: CS.ch, vertLine: { labelBackgroundColor: '#2a2e39' }, horzLine: { labelBackgroundColor: '#2a2e39' } },
+      crosshair: { mode: CS.ch, vertLine: { color: cc, style: CS.chStyle, width: 1, labelBackgroundColor: '#363a45' }, horzLine: { color: cc, style: CS.chStyle, width: 1, labelBackgroundColor: '#363a45' } },
     } as any;
   }
   applySettings() {
@@ -82,8 +82,8 @@ export class ChartEngine {
     if (t === 'bars') this.mainS = c.addBarSeries({ ...pf, upColor: u, downColor: d, thinBars: false });
     else if (t === 'line') this.mainS = c.addLineSeries({ ...pf, color: '#2962ff', lineWidth: 2 });
     else if (t === 'area') this.mainS = c.addAreaSeries({ ...pf, lineColor: '#2962ff', topColor: 'rgba(41,98,255,.28)', bottomColor: 'rgba(41,98,255,0)', lineWidth: 2 });
-    else if (t === 'hollow') this.mainS = c.addCandlestickSeries({ ...pf, upColor: 'rgba(0,0,0,0)', borderUpColor: u, wickUpColor: u, downColor: d, borderDownColor: d, wickDownColor: d });
-    else this.mainS = c.addCandlestickSeries({ ...pf, upColor: u, downColor: d, wickUpColor: u, wickDownColor: d, borderUpColor: u, borderDownColor: d, borderVisible: app.CS.border, wickVisible: app.CS.wick });
+    else if (t === 'hollow') this.mainS = c.addCandlestickSeries({ ...pf, upColor: 'rgba(0,0,0,0)', borderUpColor: app.CS.bUp || u, wickUpColor: app.CS.wUp || u, downColor: d, borderDownColor: app.CS.bDn || d, wickDownColor: app.CS.wDn || d });
+    else { const C = app.CS; this.mainS = c.addCandlestickSeries({ ...pf, upColor: u, downColor: d, wickUpColor: C.wUp || u, wickDownColor: C.wDn || d, borderUpColor: C.bUp || u, borderDownColor: C.bDn || d, borderVisible: C.border, wickVisible: C.wick }); }
     this.refreshAlertLines();
   }
   reload(fit = false) {

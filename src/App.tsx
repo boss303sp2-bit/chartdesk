@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { app, bump, toast, useApp } from './core/app';
 import { checkAlerts } from './core/alerts';
 import { refreshChain } from './core/options';
-import { flatten, riskTick, scalp } from './core/trading';
+import { flatten, riskTick, scalp, sellLast, syncJournal } from './core/trading';
 import { TD } from './chart/drawings';
 import { ChartView } from './components/ChartView';
 import { Dialogs } from './components/Dialogs';
@@ -19,6 +19,7 @@ export default function App() {
     const id = setInterval(() => {
       app.feed.step(); app.engine?.tick(); riskTick(app.engine?.draggingPos); checkAlerts();
       if (app.ui.bpTab === 'chain') refreshChain(app.ui.ex);
+      syncJournal();
       bump();
     }, 1000);
     const onFs = () => { if (!document.fullscreenElement && app.ui.focus) setFocus(false); };
@@ -64,6 +65,6 @@ function onKey(e: KeyboardEvent) {
     if (e.code === 'KeyA') { e.preventDefault(); ui.modal = { type: 'alert', price: app.feed.S[app.cur]?.px || 0 }; bump(); }
   }
   if (e.key === '/') { e.preventDefault(); ui.modal = { type: 'indicators' }; bump(); }
-  if (e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) { if (k === 'c') { e.preventDefault(); scalp('C'); } if (k === 'p') { e.preventDefault(); scalp('P'); } if (k === 'x') { e.preventDefault(); flatten(); } if (k === 'f') { e.preventDefault(); setFocus(!ui.focus); } }
+  if (e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey) { if (k === 'c') { e.preventDefault(); scalp('C'); } if (k === 'p') { e.preventDefault(); scalp('P'); } if (k === 'x') { e.preventDefault(); flatten(); } if (k === 's') { e.preventDefault(); sellLast(); } if (k === 'f') { e.preventDefault(); setFocus(!ui.focus); } }
   if (/^[0-9]$/.test(e.key) && !e.altKey && !e.metaKey && !e.ctrlKey) { e.preventDefault(); (window as any).__openTfq?.(e.key); }
 }
