@@ -17,7 +17,23 @@ export const INFO: Record<string, [string, number, number, number]> = {
   SPX: ['S&P 500 index', 6850, 0.9, 400], SPY: ['SPDR S&P 500 ETF', 0, 0, 9000], QQQ: ['Invesco QQQ', 612, 0.09, 6000], NDX: ['Nasdaq 100 index', 24800, 3.8, 300],
   IWM: ['iShares Russell 2000', 238, 0.05, 4000], VIX: ['CBOE Volatility index', 15.2, 0.03, 100], NVDA: ['NVIDIA', 182, 0.18, 20000], AAPL: ['Apple', 268, 0.13, 8000],
   TSLA: ['Tesla', 415, 0.6, 12000], MSFT: ['Microsoft', 505, 0.2, 6000], AMZN: ['Amazon', 228, 0.15, 7000], META: ['Meta Platforms', 745, 0.4, 4000],
+  '/ES': ['E-mini S&P 500 futures', 6875, 0.9, 3000], '/NQ': ['E-mini Nasdaq 100 futures', 24900, 3.8, 1500], '/MES': ['Micro E-mini S&P 500 futures', 6875, 0.9, 2000], '/MNQ': ['Micro E-mini Nasdaq 100 futures', 24900, 3.8, 1200],
+  '/YM': ['E-mini Dow futures', 48200, 6, 400], '/RTY': ['E-mini Russell 2000 futures', 2390, 0.6, 500], '/CL': ['Crude oil futures', 68.5, 0.03, 2500], '/GC': ['Gold futures', 4150, 0.8, 900],
 };
+
+// Bad prints (odd-lot / irregular after-hours trades) make giant wicks that squash the chart. TradingView hides them; so do we.
+export function cleanBars(m1: Bar[]): Bar[] {
+  const out: Bar[] = [];
+  for (const b of m1) {
+    const p = out[out.length - 1], ref = p ? p.close : (b.open + b.close) / 2;
+    if (!(b.open > 0 && b.close > 0 && b.high > 0 && b.low > 0)) continue;
+    if (p && (Math.abs(b.open / ref - 1) > 0.02 || Math.abs(b.close / ref - 1) > 0.02)) continue; // whole bar is a bad print
+    const lo = Math.min(b.open, b.close), hi = Math.max(b.open, b.close), win = out.slice(-30), med = win.length ? win.map((x) => x.high - x.low).sort((x, y) => x - y)[win.length >> 1] || ref * 0.0005 : ref * 0.001;
+    const nb = { ...b, high: b.high - hi > med * 6 ? hi + med : b.high, low: lo - b.low > med * 6 ? lo - med : b.low };
+    out.push(nb);
+  }
+  return out;
+}
 export const RATIO = 10.03; // SPX / SPY, used to keep the two in step in sample mode
 const HIST = 4 * 1440;
 
@@ -78,6 +94,7 @@ export class SchwabFeed implements Feed {
   private handle(m: any) {
     const s = this.S[m.symbol]; if (!s) return;
     if (m.type === 'quote' && m.last) {
+      if (s.px && Math.abs(m.last / s.px - 1) > 0.02) return; // ignore a stray print far from the market
       s.px = m.last; if (m.prevClose) s.prev = m.prevClose;
       const t = nowMinute(), b = s.m1[s.m1.length - 1];
       if (!b || t > b.time) s.m1.push({ time: t, open: s.px, high: s.px, low: s.px, close: s.px, volume: 0 });
@@ -85,6 +102,8 @@ export class SchwabFeed implements Feed {
     }
     if (m.type === 'bar') {
       const bar: Bar = { time: toChartTime(m.t), open: m.o, high: m.h, low: m.l, close: m.c, volume: m.v };
+      const ref = s.m1[s.m1.length - 1]?.close || s.px; if (ref && (Math.abs(bar.close / ref - 1) > 0.02 || Math.abs(bar.open / ref - 1) > 0.02)) return;
+      const body = [bar.open, bar.close], hi = Math.max(...body), lo = Math.min(...body), lim = ref * 0.004; if (bar.high - hi > lim) bar.high = hi; if (lo - bar.low > lim) bar.low = lo;
       const i = s.m1.findIndex((x) => x.time === bar.time);
       if (i >= 0) s.m1[i] = bar; else { s.m1.push(bar); s.m1.sort((a, b) => a.time - b.time); }
     }
@@ -94,7 +113,7 @@ export class SchwabFeed implements Feed {
     const s: Sym = { sym, name: INFO[sym]?.[0] || sym, m1: [], px: 0, prev: 0, last: 0, ready: false };
     this.S[sym] = s; this.want.add(sym); this.sub([sym]);
     fetch(`${this.url}/history?symbol=${encodeURIComponent(sym)}&days=5`).then((r) => r.json()).then((j) => {
-      s.m1 = (j.bars || []).map((b: any) => ({ time: toChartTime(b.t), open: b.o, high: b.h, low: b.l, close: b.c, volume: b.v }));
+      s.m1 = cleanBars((j.bars || []).map((b: any) => ({ time: toChartTime(b.t), open: b.o, high: b.h, low: b.l, close: b.c, volume: b.v })));
       const l = s.m1[s.m1.length - 1]; if (l) { s.px = s.px || l.close; s.last = s.px; }
       s.prev = j.prevClose || s.prev || (s.m1[0]?.open ?? 0); if (j.name) s.name = j.name;
       s.ready = true; this.onChange();

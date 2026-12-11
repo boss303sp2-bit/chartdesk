@@ -52,20 +52,43 @@ function IndSettings({ inst }: { inst: IndInst }) {
     </div>
   </Shell>;
 }
+// TradingView-style symbol search: category chips, rich rows, live results from Schwab when connected.
+type Hit = { symbol: string; description: string; type: string; exchange?: string };
+const CATS: [string, string][] = [['all', 'All'], ['stock', 'Stocks'], ['fund', 'Funds'], ['future', 'Futures'], ['index', 'Indices']];
+const catOf = (t = '') => { t = t.toUpperCase(); return t.includes('FUTURE') ? 'future' : t.includes('INDEX') ? 'index' : /ETF|FUND|COLLECTIVE/.test(t) ? 'fund' : 'stock'; };
+const LOCAL_TYPE: Record<string, string> = { SPX: 'INDEX', NDX: 'INDEX', VIX: 'INDEX', SPY: 'ETF', QQQ: 'ETF', IWM: 'ETF' };
+const localHits = (): Hit[] => Object.keys(INFO).map((k) => ({ symbol: k, description: INFO[k][0], type: k.startsWith('/') ? 'FUTURE' : LOCAL_TYPE[k] || 'EQUITY', exchange: k.startsWith('/') ? 'CME' : k in LOCAL_TYPE && LOCAL_TYPE[k] === 'INDEX' ? 'Index' : 'US' }));
+const AV = ['#2962ff', '#089981', '#f23645', '#ff9800', '#9c27b0', '#00bcd4'];
 function SymbolSearch({ mode }: { mode: 'switch' | 'add' | 'cmp' }) {
-  const [q, setQ] = useState(''), Q = q.toUpperCase().replace(/[^A-Z0-9.$]/g, ''), all = [...new Set([...Object.keys(INFO), ...app.watch])];
-  const list = all.filter((s) => !Q || s.includes(Q) || (INFO[s]?.[0] || '').toUpperCase().includes(Q));
+  const [q, setQ] = useState(''), [cat, setCat] = useState('all'), [remote, setRemote] = useState<Hit[] | null>(null), [busy, setBusy] = useState(false);
+  const Q = q.trim().toUpperCase();
+  useEffect(() => {
+    if (app.feed.kind !== 'schwab' || !Q) { setRemote(null); return; }
+    setBusy(true); const id = setTimeout(() => fetch(`${app.CS.helper}/search?q=${encodeURIComponent(Q)}`).then((r) => r.json()).then((j) => setRemote(j.results || [])).catch(() => setRemote(null)).finally(() => setBusy(false)), 250);
+    return () => clearTimeout(id);
+  }, [Q]);
+  const base = remote ?? localHits().filter((h) => !Q || h.symbol.includes(Q) || h.description.toUpperCase().includes(Q));
+  const list = base.filter((h) => cat === 'all' || catOf(h.type) === cat);
   const pick = (s: string) => {
     app.feed.ensure(s);
     if (mode === 'add') { if (!app.watch.includes(s)) { app.watch.push(s); save('watch', app.watch); } toast(`${s} added to watchlist`); }
     else if (mode === 'cmp') app.engine.addCmp(s); else switchSym(s);
     close();
   };
-  return <Shell title={mode === 'add' ? 'Add symbol' : mode === 'cmp' ? 'Compare symbol' : 'Symbol search'}>
-    <div className="ms"><input autoFocus placeholder="Symbol, e.g. MSFT" autoCapitalize="characters" maxLength={8} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') pick(list[0] || Q); }} /></div>
-    {list.map((s) => <button key={s} className="li" onClick={() => pick(s)}><span><b>{s}</b></span><small>{INFO[s]?.[0] || app.feed.S[s]?.name || ''}</small></button>)}
-    {Q && !all.includes(Q) && <button className="li" onClick={() => pick(Q)}><span><b>{Q}</b></span><small>{app.feed.kind === 'sim' ? 'Use with sample prices' : 'Look up on Schwab'}</small></button>}
-  </Shell>;
+  const badge = (t: string) => ({ future: 'FUTURES', index: 'INDEX', fund: 'FUND ETF', stock: 'STOCK' } as Record<string, string>)[catOf(t)];
+  return <div className="modal" onClick={(e) => e.target === e.currentTarget && close()}><div className="mbox ssearch">
+    <div className="ssq"><Ic n="search" s={22} /><input autoFocus placeholder={mode === 'add' ? 'Add symbol' : mode === 'cmp' ? 'Compare with…' : 'Symbol, e.g. SPY, AAPL, /ES'} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') pick(list[0]?.symbol || Q); }} />
+      {q && <button type="button" className="x" onClick={() => setQ('')}>Clear</button>}<button type="button" className="ib sm" aria-label="Close" onClick={close}><Ic n="x" s={20} /></button></div>
+    <div className="sscats">{CATS.map(([k, l]) => <button type="button" key={k} aria-pressed={cat === k} onClick={() => setCat(k)}>{l}</button>)}</div>
+    <div className="mb">
+      {list.map((h, i) => <button key={h.symbol + i} className="ssrow" onClick={() => pick(h.symbol)}>
+        <span className="ssav" style={{ background: AV[h.symbol.charCodeAt(h.symbol.length > 1 && h.symbol[0] === '/' ? 1 : 0) % AV.length] }}>{h.symbol.replace(/^[/$]/, '')[0]}</span>
+        <span className="ssmain"><b>{h.symbol}</b><small>{h.description} <i>{badge(h.type)}</i></small></span>
+        <span className="ssex">{h.exchange || ''}</span>
+      </button>)}
+      {!list.length && <p className="empty">{busy ? 'Searching…' : Q ? (app.feed.kind === 'sim' ? `No match. Press Enter to use ${Q} with sample prices.` : 'No match on Schwab.') : 'Type a symbol or company name.'}</p>}
+    </div>
+  </div></div>;
 }
 function AlertDlg({ price, op, msg }: { price: number; op?: string; msg?: string }) {
   const [sym, setSym] = useState(app.cur), [o, setO] = useState(op || 'cross'), [px, setPx] = useState(f2(price)), [mode, setMode] = useState('once'), [m, setM] = useState(msg || '');

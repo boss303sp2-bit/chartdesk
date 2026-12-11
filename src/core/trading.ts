@@ -9,6 +9,7 @@ import { beep, f2, load, money, save, uid } from './util';
 export type Mode = 'und' | 'spy' | 'prem';
 export interface Risk { m: Mode; sl: number | null; tp: number | null; tr: number; best?: number }
 export interface Position { id: string; k: number; cp: 'C' | 'P'; ex: number; q: number; px: number; u0: { und: number; spy: number }; r: Risk | null; tag: string; tin: number }
+export interface Fill { symbol: string; side: 'BUY' | 'SELL'; qty: number; price: number; t: number; effect?: string }
 export interface Trade { id: string; name: string; q: number; entry: number; exit: number; pl: number; why: string; tag: string; tin: number; tout: number; img: string | null }
 
 export const RCDEF = { mode: 'und' as Mode, on: true, d: { und: { sl: 10, tp: 20, tr: 0 }, spy: { sl: 1, tp: 2, tr: 0 }, prem: { sl: 30, tp: 50, tr: 0 } }, lim: 500, max: 10, mt: 0 };
@@ -20,6 +21,7 @@ export const T = {
   qq: load('qq', 1),
   sx: load('scalp', { ex: 0, otm: 0 }) as { ex: number; otm: number }, // hotkey expiry index and strikes out of the money
   acct: null as null | { type?: string; liq?: number; cash?: number; available?: number; buyingPower?: number; optionBP?: number },
+  fills: load('pfills', []) as Fill[], // every execution: Schwab fills when connected, practice fills otherwise
   orders: [] as any[], stream: null as null | { quotes: number; last: string | null; connected: boolean; error: string | null },
 };
 export const UNIT: Record<Mode, string> = { und: 'pts', spy: 'pts', prem: '%' };
@@ -93,11 +95,28 @@ export async function syncAccount(force = false) {
         if (old && bp.qty > old.q) for (const m of ['und', 'spy'] as const) old.u0[m] = (old.u0[m] * old.q + undPx(m) * (bp.qty - old.q)) / bp.qty;
         p.q = bp.qty; p.px = bp.avg; if (!old && p.r) p.r.best = meas(p); delete pendingRisk[bp.symbol]; next.push(p);
       }
-      T.pos = next;
+      T.pos = next; placeEntries();
       const today = new Date().toDateString(); T.realized = T.journal.filter((t) => t.id.startsWith('sch-') && new Date(t.tout).toDateString() === today).reduce((s, t) => s + t.pl, 0);
     }
     bump();
   } catch { T.stream = null; }
+}
+export let fillsVer = 0;
+function addFill(f: Fill) { if (live()) return; T.fills.push(f); T.fills = T.fills.slice(-300); save('pfills', T.fills); fillsVer++; }
+// Underlying price (SPX or SPY) in the minute a fill happened
+function pxAt(sym: 'SPX' | 'SPY', t: number) {
+  const m1 = app.feed.S[sym]?.m1; if (!m1?.length) return null; const ct = Math.floor(t / 1000) + (-new Date().getTimezoneOffset() * 60);
+  let lo = 0, hi = m1.length - 1; if (ct < m1[0].time) return null; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (m1[m].time <= ct) lo = m; else hi = m; }
+  return (m1[hi].time <= ct ? m1[hi] : m1[lo]).close;
+}
+// Put each open position's entry where you actually bought: the average underlying price at your opening fills.
+export function placeEntries() {
+  for (const p of T.pos) {
+    const sym = occ(p.k, p.cp, p.ex), buys = T.fills.filter((f) => f.symbol === sym && f.side === 'BUY' && f.effect !== 'CLOSING').sort((a, b) => b.t - a.t);
+    let need = p.q, wu = 0, ws = 0, n = 0;
+    for (const f of buys) { if (need <= 0) break; const q = Math.min(need, f.qty), a = pxAt('SPX', f.t), b = pxAt('SPY', f.t); if (a == null || b == null) continue; wu += a * q; ws += b * q; n += q; need -= q; p.tin = Math.min(p.tin, f.t); }
+    if (n) { p.u0 = { und: wu / n, spy: ws / n }; }
+  }
 }
 export function cancelOrder(id: string) {
   fetch(`${app.CS.helper}/order/${id}`, { method: 'DELETE' }).then((r) => r.json()).then((j) => { toast(j.ok ? 'Cancel sent' : `Could not cancel: ${j.error}`); syncAccount(true); }).catch(() => toast('Could not reach the helper.'));
@@ -111,6 +130,7 @@ export async function syncJournal(force = false) {
   if (app.feed.kind !== 'schwab' || (!force && Date.now() - lastSync < 60000)) return; lastSync = Date.now();
   try {
     const j = await (await fetch(`${app.CS.helper}/trades?days=60`)).json(), open: Record<string, any[]> = {}, made: Trade[] = [];
+    T.fills = (j.fills || []).map((f: any) => ({ symbol: f.symbol, side: f.side, qty: f.qty, price: f.price, t: Date.parse(f.time) || 0, effect: f.effect })); fillsVer++; placeEntries();
     for (const f of j.fills || []) {
       const q = (open[f.symbol] = open[f.symbol] || []), mult = f.asset === 'OPTION' ? 100 : 1, t = Date.parse(f.time) || Date.now();
       let left = f.qty;
@@ -137,7 +157,7 @@ export function closeQty(p: Position, c: number, price: number, why: string, mar
     if (Date.now() - (pendingClose[sym] || 0) < 20000) return pl; pendingClose[sym] = Date.now();
     send('SELL_TO_CLOSE', p, c, market ? null : price); pendingShots.push({ sym, t: Date.now(), img: app.engine?.screenshot() ?? null, why, tag: p.tag || '' }); return pl;
   }
-  T.realized += pl;
+  T.realized += pl; addFill({ symbol: sym, side: 'SELL', qty: c, price, t: Date.now(), effect: 'CLOSING' });
   T.journal.unshift({ id: uid(), name: cname(p), q: c, entry: p.px, exit: price, pl, why, tag: p.tag || '', tin: p.tin || Date.now(), tout: Date.now(), img: app.engine?.screenshot() ?? null }); saveJ(); p.q -= c; if (!p.q) T.pos.splice(T.pos.indexOf(p), 1); return pl;
 }
 // Every buy goes through here: ticket, one-click buttons and hotkeys. Same contract = add to the position (one stop for all).
@@ -153,11 +173,13 @@ export function placeBuy(o: { k: number; cp: 'C' | 'P'; ex: number; n: number; l
   T.trades++;
   const h = held(o);
   if (h) {
+    addFill({ symbol: occ(o.k, o.cp, o.ex), side: 'BUY', qty: o.n, price: o.l, t: Date.now(), effect: 'OPENING' });
     const q = h.q + o.n; h.px = (h.px * h.q + o.l * o.n) / q;
     for (const m of ['und', 'spy'] as const) h.u0[m] = (h.u0[m] * h.q + undPx(m) * o.n) / q;
     h.q = q; if (!h.r && o.r) { h.r = o.r; h.r.best = meas(h); }
     return { p: h, added: true };
   }
+  addFill({ symbol: occ(o.k, o.cp, o.ex), side: 'BUY', qty: o.n, price: o.l, t: Date.now(), effect: 'OPENING' });
   const p: Position = { id: uid(), k: o.k, cp: o.cp, ex: o.ex, q: o.n, px: o.l, u0: { und: undPx('und'), spy: undPx('spy') }, r: o.r, tag: o.tag || '', tin: Date.now() };
   if (p.r) p.r.best = meas(p); T.pos.push(p); return { p, added: false };
 }

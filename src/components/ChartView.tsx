@@ -35,6 +35,7 @@ export function ChartView() {
       <div className="chart" ref={chart} />
       <canvas className="ov" ref={ov} />
       <div className="legend" ref={legend} />
+      {app.feed.kind === 'schwab' && /offline|Connecting/i.test(app.feed.status) && <div className="banner">{/Connecting/i.test(app.feed.status) ? 'Connecting to ChartDesk-Helper…' : 'ChartDesk-Helper isn’t responding. Start ChartDesk-Helper.exe (or check its window for an error). The app reconnects on its own.'}</div>}
       {ui.hint && (e?.tool !== 'cursor' || ui.replay.pick) && <div className="hint">{ui.hint}</div>}
       <div className="qbar">
         <select className="qsel" aria-label="Hotkey expiry" title="Expiry for Call / Put buttons and Shift+C / Shift+P" value={T.sx.ex} onChange={(ev) => { T.sx.ex = +ev.target.value; save('scalp', T.sx); bump(); }}>

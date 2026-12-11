@@ -70,15 +70,33 @@ async def on_quote(msg):
             await broadcast({'type': 'quote', 'symbol': from_schwab(c.get('key', '')), 'last': last, 'prevClose': pick(c, 'CLOSE_PRICE', '12')})
 
 
-async def on_bar(msg):
+async def on_bar(msg, futures=False):
     if DEBUG: print('BAR', json.dumps(msg)[:400])
     state['stats']['bars'] += 1
     for c in msg.get('content', []):
-        t = pick(c, 'CHART_TIME_MILLIS', '7')
-        if not t: continue
-        await broadcast({'type': 'bar', 'symbol': from_schwab(c.get('key', '')), 't': t,
-                         'o': pick(c, 'OPEN_PRICE', '1'), 'h': pick(c, 'HIGH_PRICE', '2'), 'l': pick(c, 'LOW_PRICE', '3'),
-                         'c': pick(c, 'CLOSE_PRICE', '4'), 'v': pick(c, 'VOLUME', '5') or 0})
+        t = pick(c, 'CHART_TIME_MILLIS', '1' if futures else '7')
+        o, h, l, cl = pick(c, 'OPEN_PRICE', '2'), pick(c, 'HIGH_PRICE', '3'), pick(c, 'LOW_PRICE', '4'), pick(c, 'CLOSE_PRICE', '5')
+        if not t or None in (o, h, l, cl): continue
+        await broadcast({'type': 'bar', 'symbol': from_schwab(c.get('key', '')), 't': t, 'o': o, 'h': h, 'l': l, 'c': cl, 'v': pick(c, 'VOLUME', '6') or 0})
+
+
+async def on_fquote(msg):
+    if DEBUG: print('FQUOTE', json.dumps(msg)[:400])
+    st = state['stats']; st['quotes'] += 1; st['last'] = dt.datetime.now().isoformat(timespec='seconds')
+    for c in msg.get('content', []):
+        last = pick(c, 'LAST_PRICE', '3')
+        if last:
+            await broadcast({'type': 'quote', 'symbol': c.get('key', ''), 'last': last, 'prevClose': pick(c, 'CLOSE_PRICE', '14')})
+
+
+def guard(fn):
+    # a bad message must never take the stream down
+    async def run(msg):
+        try:
+            await fn(msg)
+        except Exception as e:
+            print('Could not read a stream message:', e)
+    return run
 
 
 async def subscribe(symbols):
@@ -86,10 +104,13 @@ async def subscribe(symbols):
     if not new or not state['stream']: return
     state['symbols'] |= new
     s = state['stream']
-    await s.level_one_equity_subs(sorted(state['symbols']))
-    stocks = sorted(x for x in state['symbols'] if not x.startswith('$'))  # bars for indexes are built in the app from quotes
-    if stocks:
-        await s.chart_equity_subs(stocks)
+    fut = sorted(x for x in state['symbols'] if x.startswith('/'))
+    eq = sorted(x for x in state['symbols'] if not x.startswith('/'))
+    if eq: await s.level_one_equity_subs(eq)
+    stocks = [x for x in eq if not x.startswith('$')]  # bars for indexes are built in the app from quotes
+    if stocks: await s.chart_equity_subs(stocks)
+    if fut:
+        await s.level_one_futures_subs(fut); await s.chart_futures_subs(fut)
 
 
 async def stream_loop():
@@ -98,8 +119,10 @@ async def stream_loop():
             s = StreamClient(state['client'], account_id=None)
             state['stream'] = s
             await s.login()
-            s.add_level_one_equity_handler(on_quote)
-            s.add_chart_equity_handler(on_bar)
+            s.add_level_one_equity_handler(guard(on_quote))
+            s.add_chart_equity_handler(guard(on_bar))
+            s.add_level_one_futures_handler(guard(on_fquote))
+            s.add_chart_futures_handler(guard(lambda m: on_bar(m, True)))
             if state['symbols']:
                 syms, state['symbols'] = state['symbols'], set()
                 await subscribe([from_schwab(x) for x in syms])
@@ -127,6 +150,43 @@ async def lifespan(app):
 
 app = FastAPI(lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=['*'], allow_methods=['*'], allow_headers=['*'])
+
+
+@app.middleware('http')
+async def log_errors(request, call_next):
+    try:
+        res = await call_next(request)
+        if DEBUG: print(request.method, request.url.path, request.url.query, '->', res.status_code)
+        return res
+    except Exception as e:
+        import traceback
+        print(f'ERROR in {request.url.path}?{request.url.query}: {e}'); traceback.print_exc()
+        return JSONResponse({'error': str(e)}, status_code=500)
+
+
+# Common futures (front month). Schwab also accepts specific contracts such as /ESZ26.
+FUTURES = [('/ES', 'E-mini S&P 500'), ('/MES', 'Micro E-mini S&P 500'), ('/NQ', 'E-mini Nasdaq 100'), ('/MNQ', 'Micro E-mini Nasdaq 100'), ('/YM', 'E-mini Dow'),
+           ('/RTY', 'E-mini Russell 2000'), ('/CL', 'Crude oil'), ('/GC', 'Gold'), ('/SI', 'Silver'), ('/ZB', '30-year T-bond'), ('/ZN', '10-year T-note'), ('/6E', 'Euro FX'), ('/BTC', 'Bitcoin')]
+
+
+@app.get('/search')
+async def search(q: str):
+    """Symbol search: stocks, ETFs, indexes and futures, like TradingView's symbol search."""
+    q = q.strip().upper(); out, seen = [], set()
+    for sym, desc in FUTURES:
+        if q.lstrip('/') and (q.lstrip('/') in sym or q.lower() in desc.lower()):
+            out.append({'symbol': sym, 'description': desc, 'type': 'FUTURE', 'exchange': 'CME'}); seen.add(sym)
+    c = state['client']; P = c.Instrument.Projection
+    for proj, term in ((P.SYMBOL_REGEX, f'{q}.*'), (P.DESCRIPTION_SEARCH, q)):
+        try:
+            for i in ((await c.get_instruments(term, proj)).json().get('instruments') or [])[:40]:
+                sym = from_schwab(i.get('symbol', ''))
+                if sym in seen: continue
+                seen.add(sym); out.append({'symbol': sym, 'description': i.get('description'), 'type': i.get('assetType'), 'exchange': i.get('exchange')})
+        except Exception as e:
+            if DEBUG: print('search failed', proj, e)
+    out.sort(key=lambda x: (x['symbol'] != q, not x['symbol'].startswith(q), len(x['symbol'])))
+    return {'results': out[:60]}
 
 
 @app.get('/history')

@@ -84,7 +84,7 @@ export class ChartEngine {
     else if (t === 'area') this.mainS = c.addAreaSeries({ ...pf, lineColor: '#2962ff', topColor: 'rgba(41,98,255,.28)', bottomColor: 'rgba(41,98,255,0)', lineWidth: 2 });
     else if (t === 'hollow') this.mainS = c.addCandlestickSeries({ ...pf, upColor: 'rgba(0,0,0,0)', borderUpColor: app.CS.bUp || u, wickUpColor: app.CS.wUp || u, downColor: d, borderDownColor: app.CS.bDn || d, wickDownColor: app.CS.wDn || d });
     else { const C = app.CS; this.mainS = c.addCandlestickSeries({ ...pf, upColor: u, downColor: d, wickUpColor: C.wUp || u, wickDownColor: C.wDn || d, borderUpColor: C.bUp || u, borderDownColor: C.bDn || d, borderVisible: C.border, wickVisible: C.wick }); }
-    this.refreshAlertLines();
+    this.refreshAlertLines(); this.mkKey = '';
   }
   reload(fit = false) {
     if (!this.mainS) this.makeMain();
@@ -93,7 +93,9 @@ export class ChartEngine {
     for (const i of app.inds) this.renderInst(i, true);
     for (const c of this.cmps) c.s.setData(this.cmpData(c));
     this.renderAvwaps(); this.legend();
-    if (fit) this.chart.timeScale().scrollToRealTime();
+    if (fit) { const n = this.bars.length; this.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 90), to: n + 8 } as any); }
+    this.chart.priceScale('right').applyOptions({ scaleMargins: { top: 0.08, bottom: app.inds.some((i) => i.id === 'vol' && !i.hide) ? 0.22 : 0.08 } });
+    this.markers();
   }
   setSymbol(sym: string) {
     if (this.rp.on || this.rp.pick) this.exitReplay();
@@ -108,7 +110,7 @@ export class ChartEngine {
     for (const i of app.inds) this.renderInst(i, false);
     for (const d of this.draws) if (d.type === 'avwap') { const s = this.avS.get(d.id); if (s) { const v = this.avwapData(d); s.update(v[v.length - 1]); } }
     for (const c of this.cmps) { const a = agg(this.src(c.sym), app.tf), l = a[a.length - 1]; if (l) { c.m.set(l.time, l.close); c.s.update({ time: l.time, value: l.close } as any); } }
-    this.legend();
+    this.markers(); this.legend();
   }
 
   // ---------- indicators ----------
@@ -375,6 +377,26 @@ export class ChartEngine {
   rpPause() { app.ui.replay.play = false; clearInterval(this.rp.timer); bump(); }
   rpPlay() { app.ui.replay.play = true; clearInterval(this.rp.timer); this.rp.timer = setInterval(() => this.rpStep(), 1000 / app.ui.replay.speed); bump(); }
   exitReplay() { this.rpPause(); this.rp.on = false; this.rp.pick = false; Object.assign(app.ui.replay, { on: false, pick: false, info: '' }); app.ui.hint = hintFor(this.tool); this.reload(); bump(); }
+
+  // ---------- execution markers: your buys and sells on the candles, like TradingView ----------
+  private mkKey = '';
+  markers() {
+    if (!this.mainS) return; const out: any[] = [], step = app.tf * 60;
+    if ((app.cur === 'SPX' || app.cur === 'SPY') && this.bars.length) {
+      const first = this.bars[0].time, last = this.bars[this.bars.length - 1].time, byBar = new Map<string, any>();
+      for (const f of T.fills) {
+        if (!f.symbol?.startsWith('SPY')) continue;
+        const ct = Math.floor(f.t / 1000) + tz, bt = Math.floor(ct / step) * step; if (bt < first || bt > last) continue;
+        const m = /([CP])(\d{8})$/.exec(f.symbol), name = m ? `${+m[2] / 1000}${m[1]}` : '', key = bt + f.side + name, prev = byBar.get(key);
+        if (prev) { prev.qty += f.qty; prev.cost += f.qty * f.price; continue; }
+        byBar.set(key, { time: bt, side: f.side, name, qty: f.qty, cost: f.qty * f.price });
+      }
+      for (const m of byBar.values()) out.push({ time: m.time, position: m.side === 'BUY' ? 'belowBar' : 'aboveBar', shape: m.side === 'BUY' ? 'arrowUp' : 'arrowDown',
+        color: m.side === 'BUY' ? '#2962ff' : '#e91e63', text: `${m.side === 'BUY' ? 'Buy' : 'Sell'} ${m.qty} ${m.name} @ ${f2(m.cost / m.qty)}` });
+      out.sort((a, b) => a.time - b.time);
+    }
+    const k = JSON.stringify(out); if (k === this.mkKey) return; this.mkKey = k; try { (this.mainS as any).setMarkers(out); } catch { /* */ }
+  }
 
   // ---------- misc ----------
   scrollLive() { this.chart.timeScale().scrollToRealTime(); }
