@@ -146,9 +146,10 @@ def guard(fn):
 
 async def subscribe(symbols):
     new = {to_schwab(s) for s in symbols} - state['symbols']
-    if not new or not state['stream']: return
-    state['symbols'] |= new
+    if not new: return
+    state['symbols'] |= new  # remembered even before the stream is up; stream_loop subscribes them on (re)connect
     s = state['stream']
+    if not s or not state['stats']['connected']: return
     fut = sorted(x for x in state['symbols'] if x.startswith('/'))
     eq = sorted(x for x in state['symbols'] if not x.startswith('/'))
     if eq: await s.level_one_equity_subs(eq)
@@ -170,10 +171,11 @@ async def stream_loop():
             s.add_chart_equity_handler(guard(on_bar))
             s.add_level_one_futures_handler(guard(on_fquote))
             s.add_chart_futures_handler(guard(lambda m: on_bar(m, True)))
+            state['stats']['connected'] = True; state['stats']['error'] = None
             if state['symbols']:
                 syms, state['symbols'] = state['symbols'], set()
                 await subscribe([from_schwab(x) for x in syms])
-            print('Streaming connected.'); state['stats']['connected'] = True; state['stats']['error'] = None
+            print('Streaming connected.')
             while True:
                 await s.handle_message()
         except Exception as e:
@@ -452,9 +454,14 @@ async def stream(ws: WebSocket):
         while True:
             m = json.loads(await ws.receive_text())
             if m.get('action') == 'subscribe':
-                await subscribe(m.get('symbols', []))
+                try:
+                    await subscribe(m.get('symbols', []))
+                except Exception as e:  # stream not ready yet: the symbols are kept and subscribed when it reconnects
+                    print('subscribe later:', e)
     except WebSocketDisconnect:
         state['sockets'].discard(ws)
+    except Exception as e:
+        print('app socket closed:', e); state['sockets'].discard(ws)
 
 
 if __name__ == '__main__':

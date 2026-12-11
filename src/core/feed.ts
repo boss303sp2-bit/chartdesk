@@ -22,16 +22,17 @@ export const INFO: Record<string, [string, number, number, number]> = {
   '/YM': ['E-mini Dow futures', 48200, 6, 400], '/RTY': ['E-mini Russell 2000 futures', 2390, 0.6, 500], '/CL': ['Crude oil futures', 68.5, 0.03, 2500], '/GC': ['Gold futures', 4150, 0.8, 900],
 };
 
-// Bad prints (odd-lot / irregular after-hours trades) make giant wicks that squash the chart. TradingView hides them; so do we.
+// Bad prints (odd-lot / irregular trades) make giant spikes that squash the chart. TradingView hides them; so do we —
+// but only a bar that jumps away AND comes straight back. Real moves and gaps (VIX, a 3% selloff, an overnight gap) stay.
 export function cleanBars(m1: Bar[]): Bar[] {
-  const out: Bar[] = [];
-  for (const b of m1) {
-    const p = out[out.length - 1], ref = p ? p.close : (b.open + b.close) / 2;
-    if (!(b.open > 0 && b.close > 0 && b.high > 0 && b.low > 0)) continue;
-    if (p && (Math.abs(b.open / ref - 1) > 0.02 || Math.abs(b.close / ref - 1) > 0.02)) continue; // whole bar is a bad print
-    const lo = Math.min(b.open, b.close), hi = Math.max(b.open, b.close), win = out.slice(-30), med = win.length ? win.map((x) => x.high - x.low).sort((x, y) => x - y)[win.length >> 1] || ref * 0.0005 : ref * 0.001;
-    const nb = { ...b, high: b.high - hi > med * 6 ? hi + med : b.high, low: lo - b.low > med * 6 ? lo - med : b.low };
-    out.push(nb);
+  const ok = m1.filter((b) => b.open > 0 && b.close > 0 && b.high > 0 && b.low > 0), out: Bar[] = [];
+  for (let i = 0; i < ok.length; i++) {
+    const b = ok[i], p = out[out.length - 1], n = ok[i + 1];
+    if (p && n) { const ref = p.close, jump = Math.max(Math.abs(b.close / ref - 1), Math.abs(b.open / ref - 1)), back = Math.abs(n.open / ref - 1); if (jump > 0.03 && back < jump / 3) continue; }
+    // a single absurd wick (far beyond normal bar ranges) is trimmed back to the body
+    const lo = Math.min(b.open, b.close), hi = Math.max(b.open, b.close), win = out.slice(-30), med = win.length ? win.map((x) => x.high - x.low).sort((x, y) => x - y)[win.length >> 1] : 0;
+    const lim = Math.max(med * 15, hi * 0.015);
+    out.push(med ? { ...b, high: b.high - hi > lim ? hi + med : b.high, low: lo - b.low > lim ? lo - med : b.low } : b);
   }
   return out;
 }
@@ -95,7 +96,9 @@ export class SchwabFeed implements Feed {
   private handle(m: any) {
     const s = this.S[m.symbol]; if (!s) return;
     if (m.type === 'quote' && m.last) {
-      if (s.px && Math.abs(m.last / s.px - 1) > 0.02) return; // ignore a stray print far from the market
+      // a stray print far from the market is ignored, unless the next quote confirms the new level (a real fast move)
+      if (s.px && Math.abs(m.last / s.px - 1) > 0.03) { const pend = (s as any)._pend; (s as any)._pend = m.last; if (!pend || Math.abs(m.last / pend - 1) > 0.005) return; }
+      (s as any)._pend = 0;
       s.px = m.last; if (m.prevClose) s.prev = m.prevClose;
       const t = nowMinute(), b = s.m1[s.m1.length - 1];
       if (!b || t > b.time) s.m1.push({ time: t, open: s.px, high: s.px, low: s.px, close: s.px, volume: 0 });
@@ -103,8 +106,8 @@ export class SchwabFeed implements Feed {
     }
     if (m.type === 'bar') {
       const bar: Bar = { time: toChartTime(m.t), open: m.o, high: m.h, low: m.l, close: m.c, volume: m.v };
-      const ref = s.m1[s.m1.length - 1]?.close || s.px; if (ref && (Math.abs(bar.close / ref - 1) > 0.02 || Math.abs(bar.open / ref - 1) > 0.02)) return;
-      const body = [bar.open, bar.close], hi = Math.max(...body), lo = Math.min(...body), lim = ref * 0.004; if (bar.high - hi > lim) bar.high = hi; if (lo - bar.low > lim) bar.low = lo;
+      const ref = s.m1[s.m1.length - 1]?.close || s.px; if (ref && (Math.abs(bar.close / ref - 1) > 0.08 || Math.abs(bar.open / ref - 1) > 0.08)) return;
+      const body = [bar.open, bar.close], hi = Math.max(...body), lo = Math.min(...body), lim = ref * 0.015; if (bar.high - hi > lim) bar.high = hi; if (lo - bar.low > lim) bar.low = lo;
       const i = s.m1.findIndex((x) => x.time === bar.time);
       if (i >= 0) s.m1[i] = bar; else { s.m1.push(bar); s.m1.sort((a, b) => a.time - b.time); }
     }
