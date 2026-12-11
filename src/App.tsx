@@ -1,3 +1,4 @@
+import { Guard } from './components/Guard';
 import { useEffect } from 'react';
 import { app, bump, toast, useApp } from './core/app';
 import { checkAlerts } from './core/alerts';
@@ -37,15 +38,15 @@ export default function App() {
       <LeftToolbar />
       <div className="center">
         <ChartView />
-        <BottomPanel />
+        <Guard name="Bottom panel"><BottomPanel /></Guard>
       </div>
-      {(!narrow || ui.view === 'wl' || ui.view === 'alerts' || ui.view === 'tree' || ui.view === 'at') && (ui.panelOpen || narrow) && !ui.focus && <RightPanel />}
+      {(!narrow || ui.view === 'wl' || ui.view === 'alerts' || ui.view === 'tree' || ui.view === 'at') && (ui.panelOpen || narrow) && !ui.focus && <Guard name="Side panel"><RightPanel /></Guard>}
       {!narrow && !ui.focus && <RightStrip />}
     </div>
     <MobileNav />
-    <Ticket />
-    <Dialogs />
-    <MenuHost />
+    <Guard name="Order ticket"><Ticket /></Guard>
+    <Guard key={ui.modal?.type || 'none'} name="This window" modal><Dialogs /></Guard>
+    <Guard name="Menu"><MenuHost /></Guard>
     <div className="toasts" role="status">{ui.toasts.map((t) => <div key={t.id} className="toast">{t.text}</div>)}</div>
   </div>;
 }

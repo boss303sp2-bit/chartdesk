@@ -76,6 +76,13 @@ function IndSettings({ inst }: { inst: IndInst }) {
     </div>
   </Shell>;
 }
+// TradingView-style symbol search: category chips, rich rows, live results from Schwab when connected.
+type Hit = { symbol: string; description: string; type: string; exchange?: string };
+const CATS: [string, string][] = [['all', 'All'], ['stock', 'Stocks'], ['fund', 'Funds'], ['future', 'Futures'], ['index', 'Indices']];
+const catOf = (t0?: string | null) => { const t = String(t0 || '').toUpperCase(); return t.includes('FUTURE') ? 'future' : t.includes('INDEX') ? 'index' : /ETF|FUND|COLLECTIVE/.test(t) ? 'fund' : 'stock'; };
+const LOCAL_TYPE: Record<string, string> = { SPX: 'INDEX', NDX: 'INDEX', VIX: 'INDEX', SPY: 'ETF', QQQ: 'ETF', IWM: 'ETF' };
+const localHits = (): Hit[] => Object.keys(INFO).map((k) => ({ symbol: k, description: INFO[k][0], type: k.startsWith('/') ? 'FUTURE' : LOCAL_TYPE[k] || 'EQUITY', exchange: k.startsWith('/') ? 'CME' : k in LOCAL_TYPE && LOCAL_TYPE[k] === 'INDEX' ? 'Index' : 'US' }));
+const AV = ['#2962ff', '#089981', '#f23645', '#ff9800', '#9c27b0', '#00bcd4'];
 function SymbolSearch({ mode }: { mode: 'switch' | 'add' | 'cmp' }) {
   const [q, setQ] = useState(''), [cat, setCat] = useState('all'), [remote, setRemote] = useState<Hit[] | null>(null), [busy, setBusy] = useState(false);
   const Q = q.trim().toUpperCase();
@@ -84,7 +91,8 @@ function SymbolSearch({ mode }: { mode: 'switch' | 'add' | 'cmp' }) {
     setBusy(true); const id = setTimeout(() => fetch(`${app.CS.helper}/search?q=${encodeURIComponent(Q)}`).then((r) => r.json()).then((j) => setRemote(j.results || [])).catch(() => setRemote(null)).finally(() => setBusy(false)), 250);
     return () => clearTimeout(id);
   }, [Q]);
-  const base = remote ?? localHits().filter((h) => !Q || h.symbol.includes(Q) || h.description.toUpperCase().includes(Q));
+  const clean = (remote || []).filter((h) => h && h.symbol).map((h) => ({ ...h, symbol: String(h.symbol), description: String(h.description || ''), type: String(h.type || ''), exchange: h.exchange ? String(h.exchange) : '' }));
+  const base = remote ? clean : localHits().filter((h) => !Q || h.symbol.includes(Q) || h.description.toUpperCase().includes(Q));
   const list = base.filter((h) => cat === 'all' || catOf(h.type) === cat);
   const pick = (s: string) => {
     app.feed.ensure(s);
