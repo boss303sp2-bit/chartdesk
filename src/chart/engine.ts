@@ -74,7 +74,17 @@ export class ChartEngine {
 
   // ---------- data ----------
   private src(sym: string) { const s = app.feed.ensure(sym); return app.CS.eth ? s.m1 : s.m1.filter(rthOnly); }
-  private rebuild() { const a = agg(this.src(app.cur), app.tf); this.full = app.ctype === 'ha' ? heikin(a) : a; this.bars = this.rp.on ? this.full.slice(0, this.rp.idx + 1) : this.full; }
+  // Recent minute bars, with older 30-minute or daily history in front of them so higher timeframes have plenty of candles
+  private series(sym: string, tf: number) {
+    const s = app.feed.ensure(sym), lo = agg(this.src(sym), tf);
+    if (tf < 30 || !app.feed.deep) return lo;
+    const freq = tf >= 1440 ? 'day' : '30m'; app.feed.deep(sym, freq);
+    let hi = freq === 'day' ? s.d1 : s.m30; if (!hi?.length) return lo;
+    if (freq === '30m' && !app.CS.eth) hi = hi.filter(rthOnly);
+    const cut = lo.length ? lo[0].time : Infinity, old = agg(hi, tf).filter((b) => b.time < cut);
+    return old.concat(lo);
+  }
+  private rebuild() { const a = this.series(app.cur, app.tf); this.full = app.ctype === 'ha' ? heikin(a) : a; this.bars = this.rp.on ? this.full.slice(0, this.rp.idx + 1) : this.full; }
   private mainPt = (b: Bar) => (app.ctype === 'line' || app.ctype === 'area' ? { time: b.time, value: b.close } : b);
   makeMain() {
     if (this.mainS) { this.chart.removeSeries(this.mainS); this.alertLines = []; }
@@ -168,7 +178,7 @@ export class ChartEngine {
   setInds(list: IndInst[]) { for (const i of app.inds) this.dropInst(i); app.inds = list; persistInds(); for (const i of list) this.renderInst(i, true); this.legend(); }
 
   // ---------- compare ----------
-  private cmpData(c: Cmp) { const a = agg(this.src(c.sym), app.tf); c.m = new Map(a.map((b) => [b.time, b.close])); return a.map((b) => ({ time: b.time, value: b.close })) as any; }
+  private cmpData(c: Cmp) { const a = this.series(c.sym, app.tf); c.m = new Map(a.map((b) => [b.time, b.close])); return a.map((b) => ({ time: b.time, value: b.close })) as any; }
   addCmp(sym: string) {
     if (sym === app.cur || this.cmps.some((c) => c.sym === sym)) return toast(`${sym} is already on the chart`);
     const color = ['#ff9800', '#9c27b0', '#00bcd4', '#e91e63'][this.cmps.length % 4];

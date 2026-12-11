@@ -3,12 +3,13 @@
 //  - SchwabFeed: live data from the ChartDesk helper (server/), which talks to the Schwab API
 import { Bar, nowMinute, toChartTime } from './bars';
 
-export interface Sym { sym: string; name: string; m1: Bar[]; px: number; prev: number; last: number; vol?: number; v0?: number; link?: boolean; ready: boolean }
+export interface Sym { sym: string; name: string; m1: Bar[]; m30?: Bar[]; d1?: Bar[]; deep?: Record<string, boolean>; px: number; prev: number; last: number; vol?: number; v0?: number; link?: boolean; ready: boolean }
 export interface Feed {
   kind: 'sim' | 'schwab';
   S: Record<string, Sym>;
   status: string;
   ensure(sym: string): Sym;
+  deep?(sym: string, freq: '30m' | 'day'): void;
   step(): void;
   close(): void;
 }
@@ -112,13 +113,21 @@ export class SchwabFeed implements Feed {
     if (this.S[sym]) return this.S[sym];
     const s: Sym = { sym, name: INFO[sym]?.[0] || sym, m1: [], px: 0, prev: 0, last: 0, ready: false };
     this.S[sym] = s; this.want.add(sym); this.sub([sym]);
-    fetch(`${this.url}/history?symbol=${encodeURIComponent(sym)}&days=5`).then((r) => r.json()).then((j) => {
+    fetch(`${this.url}/history?symbol=${encodeURIComponent(sym)}&days=10`).then((r) => r.json()).then((j) => {
       s.m1 = cleanBars((j.bars || []).map((b: any) => ({ time: toChartTime(b.t), open: b.o, high: b.h, low: b.l, close: b.c, volume: b.v })));
       const l = s.m1[s.m1.length - 1]; if (l) { s.px = s.px || l.close; s.last = s.px; }
       s.prev = j.prevClose || s.prev || (s.m1[0]?.open ?? 0); if (j.name) s.name = j.name;
       s.ready = true; this.onChange();
     }).catch(() => { this.status = 'Helper offline'; this.onChange(); });
     return s;
+  }
+  // Longer history for higher timeframes: 30-minute bars for months, daily bars for years. Loaded once, on demand.
+  deep(sym: string, freq: '30m' | 'day') {
+    const s = this.ensure(sym); s.deep = s.deep || {}; if (s.deep[freq]) return; s.deep[freq] = true;
+    fetch(`${this.url}/history?symbol=${encodeURIComponent(sym)}&freq=${freq}&days=${freq === 'day' ? 0 : 270}`).then((r) => r.json()).then((j) => {
+      const bars: Bar[] = (j.bars || []).filter((b: any) => b.o > 0 && b.c > 0).map((b: any) => ({ time: freq === 'day' ? Math.round(toChartTime(b.t) / 86400) * 86400 : toChartTime(b.t), open: b.o, high: b.h, low: b.l, close: b.c, volume: b.v }));
+      if (freq === 'day') s.d1 = bars; else s.m30 = bars; this.onChange();
+    }).catch(() => { s.deep![freq] = false; });
   }
   step() { for (const s of Object.values(this.S)) s.last = s.px; }
   close() { this.closed = true; this.ws?.close(); }

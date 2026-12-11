@@ -190,9 +190,15 @@ async def search(q: str):
 
 
 @app.get('/history')
-async def history(symbol: str, days: int = 5):
-    end = dt.datetime.now(dt.timezone.utc)
-    r = await state['client'].get_price_history_every_minute(to_schwab(symbol), start_datetime=end - dt.timedelta(days=days), end_datetime=end, need_extended_hours_data=True)
+async def history(symbol: str, days: int = 5, freq: str = '1m'):
+    """Price history. freq 1m = minute bars (recent days), 30m = 30-minute bars (months), day = daily bars (years)."""
+    end = dt.datetime.now(dt.timezone.utc); c = state['client']; s = to_schwab(symbol)
+    if freq == 'day':
+        r = await c.get_price_history_every_day(s, start_datetime=end - dt.timedelta(days=days or 365 * 15), end_datetime=end)
+    elif freq == '30m':
+        r = await c.get_price_history_every_thirty_minutes(s, start_datetime=end - dt.timedelta(days=days or 180), end_datetime=end, need_extended_hours_data=True)
+    else:
+        r = await c.get_price_history_every_minute(s, start_datetime=end - dt.timedelta(days=days), end_datetime=end, need_extended_hours_data=True)
     j = r.json()
     bars = [{'t': b['datetime'], 'o': b['open'], 'h': b['high'], 'l': b['low'], 'c': b['close'], 'v': b.get('volume', 0)} for b in j.get('candles', [])]
     prev, name = None, symbol
