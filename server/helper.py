@@ -28,18 +28,52 @@ import shutil, threading
 HERE = os.path.dirname(sys.executable) if getattr(sys, 'frozen', False) else os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(os.environ.get('APPDATA') or os.path.expanduser('~'), 'ChartDesk')
 os.makedirs(DATA, exist_ok=True)
-# Started by the ChartDesk app there is no console window, so output goes to a log file.
-if sys.stdout is None or sys.stderr is None:
-    _log = open(os.path.join(DATA, 'helper.log'), 'a', buffering=1, encoding='utf-8')
+# Started by the ChartDesk app there is no console (output is a pipe with Windows' old cp1252 encoding,
+# which crashes on Unicode text from the Schwab library), so everything goes to a UTF-8 log file instead.
+def _is_tty(f):
+    try: return f is not None and f.isatty()
+    except Exception: return False
+if not _is_tty(sys.stdout):
+    _log = open(os.path.join(DATA, 'helper.log'), 'a', buffering=1, encoding='utf-8', errors='replace')
     sys.stdout = sys.stderr = _log
-# An older setup kept config.json / token.json next to the helper: bring them over once.
-for _f in ('config.json', 'token.json'):
-    if not os.path.exists(os.path.join(DATA, _f)) and os.path.exists(os.path.join(HERE, _f)):
-        try: shutil.copy(os.path.join(HERE, _f), os.path.join(DATA, _f))
+else:
+    for _s in (sys.stdout, sys.stderr):
+        try: _s.reconfigure(encoding='utf-8', errors='replace')
+        except Exception: pass
+# Find your existing config.json / token.json from the standalone helper (next to it, or in Downloads,
+# Desktop or Documents) and copy them in once, so you don't type your key again or log in again.
+def _find_old():
+    home = os.path.expanduser('~'); spots = [HERE]
+    for d in ('Downloads', 'Desktop', 'Documents', os.path.join('OneDrive', 'Desktop'), os.path.join('OneDrive', 'Documents')):
+        base = os.path.join(home, d)
+        if not os.path.isdir(base): continue
+        spots.append(base)
+        try: spots += [os.path.join(base, x) for x in os.listdir(base) if os.path.isdir(os.path.join(base, x))][:200]
         except OSError: pass
+    for d in spots:
+        f = os.path.join(d, 'config.json')
+        try:
+            if os.path.exists(f) and 'app_key' in json.load(open(f, encoding='utf-8')): return d
+        except Exception: pass
+    return None
+def _same_key(a, b):
+    try: return json.load(open(a, encoding='utf-8')).get('app_key') == json.load(open(b, encoding='utf-8')).get('app_key')
+    except Exception: return False
+if not os.path.exists(os.path.join(DATA, 'token.json')):
+    _old = _find_old()  # a saved login from the standalone helper (same app key) saves a browser login
+    if _old and os.path.exists(os.path.join(_old, 'token.json')) and os.path.exists(os.path.join(DATA, 'config.json')) and _same_key(os.path.join(_old, 'config.json'), os.path.join(DATA, 'config.json')):
+        try: shutil.copy(os.path.join(_old, 'token.json'), os.path.join(DATA, 'token.json')); print('Copied token.json from', _old)
+        except OSError: pass
+if not os.path.exists(os.path.join(DATA, 'config.json')):
+    _old = _find_old()
+    if _old:
+        for _f in ('config.json', 'token.json'):
+            if os.path.exists(os.path.join(_old, _f)):
+                try: shutil.copy(os.path.join(_old, _f), os.path.join(DATA, _f)); print('Copied', _f, 'from', _old)
+                except OSError: pass
 CFG_PATH, TOKEN_PATH = os.path.join(DATA, 'config.json'), os.path.join(DATA, 'token.json')
 def load_cfg():
-    try: return json.load(open(CFG_PATH))
+    try: return json.load(open(CFG_PATH, encoding='utf-8'))
     except (FileNotFoundError, ValueError): return None
 CFG = load_cfg()
 PORT = 8787
@@ -165,6 +199,7 @@ async def connect():
         state['client'] = c; state['auth'] = 'ok'
         print('Logged in to Schwab.')
     except Exception as e:
+        import traceback; traceback.print_exc()
         state['auth'] = 'error'; state['auth_error'] = str(e)[:300]; print('Schwab login failed:', e)
 
 
