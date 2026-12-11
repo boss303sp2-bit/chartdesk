@@ -46,7 +46,7 @@ svg{display:block;flex:none}.up{color:var(--up)}.dn{color:var(--dn)}
 .ov{pointer-events:none;z-index:3;width:100%;height:100%}
 .mainwrap.drawing .ov{pointer-events:auto;cursor:crosshair;touch-action:none}
 .panes{flex:none}
-.pc{position:relative;height:130px;border-top:1px solid var(--line)}.pc>.ch{position:absolute;inset:0}
+.pc{position:relative;height:clamp(80px,15vh,150px);border-top:1px solid var(--line)}.pc>.ch{position:absolute;inset:0}
 .legend{position:absolute;left:8px;top:4px;z-index:4;pointer-events:none;font-size:13px;line-height:1.55;max-width:calc(100% - 90px)}
 .lrow{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.lrow .nm{color:var(--ink)}.lrow .v{color:var(--mute)}
 .lb{display:inline-flex;gap:1px;pointer-events:auto;opacity:.75}
@@ -186,7 +186,7 @@ svg{display:block;flex:none}.up{color:var(--up)}.dn{color:var(--dn)}
   .bn button{display:flex;flex-direction:column;align-items:center;gap:1px;padding:6px 0 5px;font-size:11px;color:var(--mute)}
   .bn button[aria-selected=true]{color:var(--acc)}
   .app.focus .bn{display:none}
-  .pc{height:110px}
+  .pc{height:clamp(70px,13vh,110px)}
   .qbar{top:auto;bottom:36px;right:auto;left:8px}
   .fsel,.frm input,.frm select{font-size:16px}
   .clock{display:none}

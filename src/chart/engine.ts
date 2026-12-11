@@ -51,7 +51,7 @@ export class ChartEngine {
       layout: { background: CS.bg2 ? { type: 'gradient', topColor: CS.bg || P.bg, bottomColor: CS.bg2 } : { type: 'solid', color: CS.bg || P.bg }, textColor: CS.textC || P.mute, fontSize: CS.fs, fontFamily: '-apple-system,BlinkMacSystemFont,"Segoe UI",Trebuchet MS,Roboto,sans-serif' },
       grid: { vertLines: { color: gc, visible: CS.vgrid }, horzLines: { color: gc, visible: CS.grid } },
       rightPriceScale: { borderColor: P.line, minimumWidth: 74, scaleMargins: { top: 0.08, bottom: 0.08 } },
-      timeScale: { borderColor: P.line, timeVisible: true, secondsVisible: false, rightOffset: 10, barSpacing: CS.bs, minBarSpacing: 1,
+      timeScale: { borderColor: P.line, timeVisible: true, secondsVisible: false, rightOffset: 5, barSpacing: CS.bs, minBarSpacing: 1,
         tickMarkFormatter: (t: number, ty: number) => (ty === 0 ? this.fmtT(t, { year: 'numeric' }) : ty === 1 ? this.fmtT(t, { month: 'short' }) : ty === 2 ? this.fmtT(t, { day: 'numeric', month: 'short' }) : this.fmtT(t, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })) },
       localization: { timeFormatter: (t: number) => this.fmtT(t, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }) },
       crosshair: { mode: CS.ch, vertLine: { color: cc, style: CS.chStyle, width: 1, labelBackgroundColor: '#363a45' }, horzLine: { color: cc, style: CS.chStyle, width: 1, labelBackgroundColor: '#363a45' } },
@@ -93,8 +93,9 @@ export class ChartEngine {
     for (const i of app.inds) this.renderInst(i, true);
     for (const c of this.cmps) c.s.setData(this.cmpData(c));
     this.renderAvwaps(); this.legend();
-    if (fit) { const n = this.bars.length; this.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - 90), to: n + 8 } as any); }
-    this.chart.priceScale('right').applyOptions({ scaleMargins: { top: 0.08, bottom: app.inds.some((i) => i.id === 'vol' && !i.hide) ? 0.22 : 0.08 } });
+    if (fit) { const n = this.bars.length; this.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - Math.round(this.el.chart.clientWidth / 15)), to: n + 5 } as any); }
+    // TradingView layout: candles use almost the full height and volume sits in the bottom ~15%, overlapping slightly
+    this.chart.priceScale('right').applyOptions({ scaleMargins: { top: 0.06, bottom: app.inds.some((i) => i.id === 'vol' && !i.hide) ? 0.1 : 0.06 } });
     this.markers();
   }
   setSymbol(sym: string) {
@@ -134,7 +135,7 @@ export class ChartEngine {
       inst._s[k] = col === 'hist' ? ch.addHistogramSeries({ ...o, priceFormat: def.vol ? { type: 'volume' } : { type: 'price', precision: 2, minMove: 0.01 } })
         : ch.addLineSeries({ ...o, color: inst.c[k] || col, lineWidth: k === 'v' && inst.id === 'vwap' ? 2 : 1.5, lineType: def.step ? 1 : 0, lineStyle: def.step ? 2 : 0 });
     }
-    if (def.vol) ch.priceScale('vol').applyOptions({ scaleMargins: { top: 0.8, bottom: 0 } });
+    if (def.vol) ch.priceScale('vol').applyOptions({ scaleMargins: { top: 0.85, bottom: 0 } });
     if (def.levels) { const k = Object.keys(def.lines).find((k) => def.lines[k][1] !== 'hist'); if (k) for (const v of def.levels(inst.p)) inst._s[k].createPriceLine({ price: v, color: this.PAL.mute, lineWidth: 1, lineStyle: 2, axisLabelVisible: false }); }
   }
   dropInst(inst: IndInst) {
