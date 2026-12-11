@@ -11,6 +11,7 @@ import { ColorBtn } from './ColorPicker';
 import { switchSym } from './Panels';
 import { EXT, FILL, TD, TXT } from '../chart/drawings';
 import { ScriptSettings } from './ScriptEditor';
+import { addToChart, BUILTIN_IDS, newDoc, S as SL } from '../core/script';
 
 const close = () => { app.ui.modal = null; bump(); };
 function Shell({ title, children, foot, onSubmit, wide }: { title: ReactNode; children: ReactNode; foot?: ReactNode; onSubmit?: () => void; wide?: boolean }) {
@@ -35,6 +36,11 @@ function Indicators() {
       <input placeholder="Name" maxLength={24} aria-label="Template name" value={name} onChange={(ev) => setName(ev.target.value)} />
       <button className="x" onClick={() => { const n = name.trim(); if (!n) return toast('Give the template a name.'); const t = { ...tpls, [n]: { inds: app.inds.map(({ id, p, c, hide }) => ({ id, p, c, hide })) } }; setTpls(t); save('tpls', t); setName(''); setPick(n); toast(`Template "${n}" saved`); }}>Save current</button>
     </div>
+    {(() => { const sc = SL.lib.filter((d) => !q || d.name.toLowerCase().includes(q.toLowerCase())); if (!sc.length && q) return null;
+      const edit = (id: string) => { app.ui.bpTab = 'ed' as any; app.ui.edId = id; if (app.ui.bpSize === 'min') app.ui.bpSize = 'normal'; close(); };
+      return <div><div className="cat catrow">My scripts<button className="x" onClick={() => { const d = newDoc(); edit(d.id); }}>+ New script</button></div>
+        {sc.map((d) => { const n = SL.on.filter((i) => i.sid === d.id).length;
+          return <div key={d.id} className="lirow"><button className="li" onClick={() => { addToChart(d); toast(d.name + ' added'); bump(); }}><span>{d.name}</span><small>{BUILTIN_IDS.includes(d.id) ? 'Built-in script' : 'Script'}{n ? ` · ${n} added` : ''}</small></button><button className="x" onClick={() => edit(d.id)}>Edit</button></div>; })}</div>; })()}
     {list.map(([k, d]) => { const cat = d.cat !== lastCat ? (lastCat = d.cat) : null, n = app.inds.filter((i) => i.id === k).length;
       return <div key={k}>{cat && <div className="cat">{cat}</div>}<button className="li" onClick={() => { e.addInd(k); toast(d.name + ' added'); bump(); }}><span>{d.name}</span><small>{d.ov ? 'On chart' : 'Own pane'}{n ? ` · ${n} added` : ''}</small></button></div>; })}
     {!list.length && <p className="empty">No indicator matches.</p>}
