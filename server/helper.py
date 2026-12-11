@@ -289,6 +289,27 @@ async def setup(body: dict):
     asyncio.create_task(connect()); return {'ok': True}
 
 
+@app.get('/old')
+async def old_setup():
+    """Is there a config.json from the standalone helper we could use?"""
+    d = _find_old()
+    if not d or os.path.abspath(d) == os.path.abspath(DATA): return {'found': False}
+    try: same = json.load(open(os.path.join(d, 'config.json'), encoding='utf-8')) == CFG
+    except Exception: same = False
+    return {'found': True, 'folder': d, 'token': os.path.exists(os.path.join(d, 'token.json')), 'same': same}
+
+
+@app.post('/import-old')
+async def import_old():
+    """Use the key, secret, callback URL (and saved login) from the standalone helper's folder."""
+    d = _find_old()
+    if not d: return JSONResponse({'ok': False, 'error': 'No config.json from the old helper found in Downloads, Desktop or Documents.'}, status_code=404)
+    shutil.copy(os.path.join(d, 'config.json'), CFG_PATH)
+    if os.path.exists(os.path.join(d, 'token.json')): shutil.copy(os.path.join(d, 'token.json'), TOKEN_PATH)
+    elif os.path.exists(TOKEN_PATH): os.remove(TOKEN_PATH)
+    asyncio.create_task(connect()); return {'ok': True, 'folder': d}
+
+
 @app.post('/login')
 async def login():
     """Log in again (opens Schwab's login page in your browser)."""

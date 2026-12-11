@@ -257,7 +257,9 @@ function ImageDlg({ id }: { id: string }) {
 }
 // First-time Schwab setup for the built-in helper: your developer app's key, secret and callback URL.
 function SchwabSetup() {
-  const [k, setK] = useState(''), [s, setS] = useState(''), [cb, setCb] = useState('https://127.0.0.1:8182'), [busy, setBusy] = useState(false);
+  const [k, setK] = useState(''), [s, setS] = useState(''), [cb, setCb] = useState('https://127.0.0.1:8182'), [busy, setBusy] = useState(false), [old, setOld] = useState<any>(null);
+  useEffect(() => { fetch(`${app.CS.helper}/old`).then((r) => r.json()).then(setOld).catch(() => {}); }, []);
+  const useOld = async () => { try { const j = await (await fetch(`${app.CS.helper}/import-old`, { method: 'POST' })).json(); if (!j.ok) return toast(j.error || 'Could not copy.'); if (app.CS.src !== 'schwab') { app.CS.src = 'schwab'; saveCS(); makeFeed(); } toast('Using your existing Schwab setup from ' + j.folder); close(); } catch { toast('The helper is not running.'); } };
   return <Shell title="Connect Schwab" onSubmit={async () => {
     if (!k.trim() || !s.trim()) return toast('Enter both the app key and the secret.');
     setBusy(true);
@@ -268,7 +270,8 @@ function SchwabSetup() {
     } catch { toast('The helper is not running. Restart ChartDesk.'); setBusy(false); }
   }} foot={<Foot ok={busy ? 'Saving…' : 'Save and log in'} />}>
     <div className="frm">
-      <p className="full pad0">From your app at developer.schwab.com (My Apps). They stay on this PC in %APPDATA%\ChartDesk.</p>
+      {old?.found && <div className="full oldcfg"><b>Found your setup from the standalone helper</b><small>{old.folder}{old.token ? ' · with your saved login' : ''}</small><button type="button" className="btn pri" onClick={useOld}>Use it</button></div>}
+      <p className="full pad0">Or enter it yourself, exactly as on developer.schwab.com (My Apps → your app). The callback URL must match the one registered there character for character. They stay on this PC in %APPDATA%\ChartDesk.</p>
       <div className="full"><label htmlFor="sk">App key</label><input id="sk" autoFocus autoComplete="off" value={k} onChange={(e) => setK(e.target.value)} /></div>
       <div className="full"><label htmlFor="ss">Secret</label><input id="ss" type="password" autoComplete="off" value={s} onChange={(e) => setS(e.target.value)} /></div>
       <div className="full"><label htmlFor="sc">Callback URL</label><input id="sc" value={cb} onChange={(e) => setCb(e.target.value)} /></div>

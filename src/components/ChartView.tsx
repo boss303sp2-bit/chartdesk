@@ -154,7 +154,7 @@ function chartMenu(t: any, x: number, y: number) {
 function SchwabBanner() {
   const st = T.stream || {}, H = app.CS.helper, login = () => fetch(`${H}/login`, { method: 'POST' }).then(() => toast('Opening the Schwab login page in your browser…')).catch(() => toast('The helper is not responding.'));
   if (st.auth === 'setup') return <div className="banner info">Connect your Schwab account to get live data. <button onClick={() => { app.ui.modal = { type: 'schwab' }; bump(); }}>Connect Schwab</button></div>;
-  if (st.auth === 'login') return <div className="banner info">Log in to Schwab in the browser window that just opened (if your browser warns about the 127.0.0.1 page, choose Advanced → Continue). <button onClick={login}>Open it again</button></div>;
+  if (st.auth === 'login') return <div className="banner info">Log in to Schwab in the browser window that just opened (if your browser warns about the 127.0.0.1 page, choose Advanced → Continue). If Schwab shows “invalid_client”, the app key or callback URL doesn’t match your Schwab app. <button onClick={login}>Open it again</button> <button onClick={() => { app.ui.modal = { type: 'schwab' }; bump(); }}>Fix app key</button></div>;
   if (st.auth === 'error') return <div className="banner">Schwab login didn’t finish{st.auth_error ? `: ${String(st.auth_error).slice(0, 120)}` : ''}. <button onClick={login}>Log in again</button> <button onClick={() => { app.ui.modal = { type: 'schwab' }; bump(); }}>Change app key</button></div>;
   return <div className="banner info">Connecting to Schwab…</div>;
 }
