@@ -41,7 +41,8 @@ export function ChartView() {
       <canvas className="ov" ref={ov} />
       <div className="legend" ref={legend} />
       <FavBar />
-      {app.feed.kind === 'schwab' && /offline|Connecting/i.test(app.feed.status) && <div className="banner">{/Connecting/i.test(app.feed.status) ? 'Connecting to ChartDesk-Helper…' : 'ChartDesk-Helper isn’t responding. Start ChartDesk-Helper.exe (or check its window for an error). The app reconnects on its own.'}</div>}
+      {app.feed.kind === 'schwab' && T.stream?.auth && T.stream.auth !== 'ok' && <SchwabBanner />}
+      {app.feed.kind === 'schwab' && !(T.stream?.auth && T.stream.auth !== 'ok') && /offline|Connecting/i.test(app.feed.status) && <div className="banner">{/Connecting/i.test(app.feed.status) ? 'Connecting to ChartDesk-Helper…' : 'ChartDesk-Helper isn’t responding. Start ChartDesk-Helper.exe (or check its window for an error). The app reconnects on its own.'}</div>}
       {ui.hint && (e?.tool !== 'cursor' || ui.replay.pick) && <div className="hint">{ui.hint}</div>}
       <div className="qbar">
         <select className="qsel" aria-label="Hotkey expiry" title="Expiry for Call / Put buttons and Shift+C / Shift+P" value={T.sx.ex} onChange={(ev) => { T.sx.ex = +ev.target.value; save('scalp', T.sx); bump(); }}>
@@ -147,4 +148,13 @@ function chartMenu(t: any, x: number, y: number) {
     ...(e.draws.length ? [it(`Remove ${e.draws.length} drawing${e.draws.length > 1 ? 's' : ''}`, () => e.clearAll(), 'trash', true)] : []),
     ...(app.inds.length ? [it('Remove all indicators', () => { for (const i of app.inds.slice()) e.removeInd(i); }, 'trash', true)] : []),
   ]);
+}
+
+// Schwab login state from the built-in helper: first-time setup, browser login, or a failed login.
+function SchwabBanner() {
+  const st = T.stream || {}, H = app.CS.helper, login = () => fetch(`${H}/login`, { method: 'POST' }).then(() => toast('Opening the Schwab login page in your browser…')).catch(() => toast('The helper is not responding.'));
+  if (st.auth === 'setup') return <div className="banner info">Connect your Schwab account to get live data. <button onClick={() => { app.ui.modal = { type: 'schwab' }; bump(); }}>Connect Schwab</button></div>;
+  if (st.auth === 'login') return <div className="banner info">Log in to Schwab in the browser window that just opened (if your browser warns about the 127.0.0.1 page, choose Advanced → Continue). <button onClick={login}>Open it again</button></div>;
+  if (st.auth === 'error') return <div className="banner">Schwab login didn’t finish{st.auth_error ? `: ${String(st.auth_error).slice(0, 120)}` : ''}. <button onClick={login}>Log in again</button> <button onClick={() => { app.ui.modal = { type: 'schwab' }; bump(); }}>Change app key</button></div>;
+  return <div className="banner info">Connecting to Schwab…</div>;
 }

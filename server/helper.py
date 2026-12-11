@@ -23,14 +23,25 @@ from schwab.auth import easy_client
 from schwab.streaming import StreamClient
 from schwab.orders.options import option_buy_to_open_limit, option_sell_to_close_limit, option_sell_to_close_market
 
-# Next to the .exe when packaged, next to this file when run with Python.
+import shutil, threading
+# The .exe's folder (or this file's folder), and a writable data folder for config.json, token.json and the log.
 HERE = os.path.dirname(sys.executable) if getattr(sys, 'frozen', False) else os.path.dirname(os.path.abspath(__file__))
-try:
-    CFG = json.load(open(os.path.join(HERE, 'config.json')))
-except FileNotFoundError:
-    print('config.json is missing. Put it in this folder:', HERE)
-    print('It needs your Schwab app_key, app_secret and callback_url (see config.example.json).')
-    input('Press Enter to close.'); sys.exit(1)
+DATA = os.path.join(os.environ.get('APPDATA') or os.path.expanduser('~'), 'ChartDesk')
+os.makedirs(DATA, exist_ok=True)
+# Started by the ChartDesk app there is no console window, so output goes to a log file.
+if sys.stdout is None or sys.stderr is None:
+    _log = open(os.path.join(DATA, 'helper.log'), 'a', buffering=1, encoding='utf-8')
+    sys.stdout = sys.stderr = _log
+# An older setup kept config.json / token.json next to the helper: bring them over once.
+for _f in ('config.json', 'token.json'):
+    if not os.path.exists(os.path.join(DATA, _f)) and os.path.exists(os.path.join(HERE, _f)):
+        try: shutil.copy(os.path.join(HERE, _f), os.path.join(DATA, _f))
+        except OSError: pass
+CFG_PATH, TOKEN_PATH = os.path.join(DATA, 'config.json'), os.path.join(DATA, 'token.json')
+def load_cfg():
+    try: return json.load(open(CFG_PATH))
+    except (FileNotFoundError, ValueError): return None
+CFG = load_cfg()
 PORT = 8787
 DEBUG = False
 
@@ -39,7 +50,7 @@ INDEXES = {'SPX', 'NDX', 'VIX', 'RUT', 'DJI', 'COMPX'}
 to_schwab = lambda s: ('$' + s) if s in INDEXES else s
 from_schwab = lambda s: s[1:] if s.startswith('$') else s
 
-state = {'client': None, 'stream': None, 'account': None, 'symbols': set(), 'sockets': set(), 'chart_started': False,
+state = {'auth': 'starting', 'auth_error': None, 'client': None, 'stream': None, 'account': None, 'symbols': set(), 'sockets': set(), 'chart_started': False,
          'stats': {'quotes': 0, 'bars': 0, 'last': None, 'connected': False, 'error': None}}
 
 
@@ -115,6 +126,8 @@ async def subscribe(symbols):
 
 async def stream_loop():
     while True:
+        if state['client'] is None:
+            await asyncio.sleep(1); continue
         try:
             s = StreamClient(state['client'], account_id=None)
             state['stream'] = s
@@ -135,14 +148,29 @@ async def stream_loop():
             await asyncio.sleep(5)
 
 
+async def connect():
+    """Log in to Schwab. With a saved token this is instant; otherwise Schwab's login page opens in your browser."""
+    global CFG
+    CFG = load_cfg()
+    if not CFG or not CFG.get('app_key') or not CFG.get('app_secret'):
+        state['auth'] = 'setup'; print('Waiting for your Schwab app key and secret (enter them in ChartDesk).'); return
+    state['auth'] = 'login' if not os.path.exists(TOKEN_PATH) else 'starting'; state['auth_error'] = None
+    loop = asyncio.get_running_loop()
+    try:
+        # easy_client reuses token.json, or runs the browser login (opens your browser, waits for the redirect)
+        c = await loop.run_in_executor(None, lambda: easy_client(api_key=CFG['app_key'], app_secret=CFG['app_secret'], callback_url=CFG.get('callback_url', 'https://127.0.0.1:8182'),
+                                                              token_path=TOKEN_PATH, asyncio=True, interactive=False))
+        acct = (await c.get_account_numbers()).json()
+        state['account'] = acct[0]['hashValue'] if acct else None
+        state['client'] = c; state['auth'] = 'ok'
+        print('Logged in to Schwab.')
+    except Exception as e:
+        state['auth'] = 'error'; state['auth_error'] = str(e)[:300]; print('Schwab login failed:', e)
+
+
 @asynccontextmanager
 async def lifespan(app):
-    c = easy_client(api_key=CFG['app_key'], app_secret=CFG['app_secret'], callback_url=CFG.get('callback_url', 'https://127.0.0.1:8182'),
-                    token_path=os.path.join(HERE, 'token.json'), asyncio=True, interactive=False)
-    state['client'] = c
-    acct = (await c.get_account_numbers()).json()
-    state['account'] = acct[0]['hashValue'] if acct else None
-    task = asyncio.create_task(stream_loop())
+    task = asyncio.create_task(stream_loop()); asyncio.create_task(connect())
     print('ChartDesk helper ready on http://localhost:%d' % PORT)
     yield
     task.cancel()
@@ -212,8 +240,28 @@ async def history(symbol: str, days: int = 5, freq: str = '1m'):
 
 @app.get('/status')
 async def status():
-    """What the stream is doing, so the app can show whether prices are really live."""
-    return {**state['stats'], 'symbols': sorted(state['symbols'])}
+    """What the stream and the Schwab login are doing, so the app can show it."""
+    return {**state['stats'], 'symbols': sorted(state['symbols']), 'auth': state['auth'], 'auth_error': state['auth_error'], 'has_config': bool(CFG)}
+
+
+@app.post('/setup')
+async def setup(body: dict):
+    """Save your Schwab app key / secret from the app, then log in."""
+    cfg = {'app_key': str(body.get('app_key', '')).strip(), 'app_secret': str(body.get('app_secret', '')).strip(), 'callback_url': str(body.get('callback_url') or 'https://127.0.0.1:8182').strip()}
+    if not cfg['app_key'] or not cfg['app_secret']: return JSONResponse({'ok': False, 'error': 'App key and secret are both needed.'}, status_code=400)
+    json.dump(cfg, open(CFG_PATH, 'w'), indent=2)
+    if os.path.exists(TOKEN_PATH): os.remove(TOKEN_PATH)  # a token belongs to one app key
+    asyncio.create_task(connect()); return {'ok': True}
+
+
+@app.post('/login')
+async def login():
+    """Log in again (opens Schwab's login page in your browser)."""
+    if state['auth'] in ('login', 'starting') and not state['auth_error']: return {'ok': True}
+    if os.path.exists(TOKEN_PATH) and state['auth'] == 'error':
+        try: os.remove(TOKEN_PATH)
+        except OSError: pass
+    asyncio.create_task(connect()); return {'ok': True}
 
 
 @app.get('/account')
@@ -329,5 +377,13 @@ if __name__ == '__main__':
     import multiprocessing
     multiprocessing.freeze_support()
     ap = argparse.ArgumentParser(); ap.add_argument('--port', type=int, default=8787); ap.add_argument('--debug', action='store_true'); ap.add_argument('--host', default='127.0.0.1', help='use 0.0.0.0 to reach it from your phone (e.g. over Tailscale)')
+    ap.add_argument('--parent-pid', type=int, default=0, help='quit when this process (the ChartDesk app) exits')
     a, _ = ap.parse_known_args(); DEBUG = a.debug; PORT = a.port
+    if a.parent_pid and os.name == 'nt':
+        def watch_parent(pid):
+            import ctypes
+            k = ctypes.windll.kernel32; h = k.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+            if h: k.WaitForSingleObject(h, 0xFFFFFFFF)
+            os._exit(0)
+        threading.Thread(target=watch_parent, args=(a.parent_pid,), daemon=True).start()
     uvicorn.run(app, host=a.host, port=a.port)

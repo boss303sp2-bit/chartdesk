@@ -140,11 +140,12 @@ export class ChartEngine {
     if (!def.ov) { inst._pane = this.makePane(inst); ch = inst._pane.chart; }
     inst._s = {};
     for (const [k, [lab, col]] of Object.entries(def.lines)) {
-      const o: any = { priceLineVisible: false, lastValueVisible: !def.ov || !!def.titles, title: def.titles ? lab : '', crosshairMarkerVisible: false, visible: !inst.hide };
+      const st = inst.st?.[k] || {};
+      const o: any = { priceLineVisible: false, lastValueVisible: !def.ov || !!def.titles, title: def.titles ? lab : '', crosshairMarkerVisible: false, visible: !inst.hide && st.v !== false };
       if (def.step) o.autoscaleInfoProvider = () => null; // level lines (PDH, pivots...) shouldn't squash the candles
       if (def.vol) o.priceScaleId = 'vol';
       inst._s[k] = col === 'hist' ? ch.addHistogramSeries({ ...o, priceFormat: def.vol ? { type: 'volume' } : { type: 'price', precision: 2, minMove: 0.01 } })
-        : ch.addLineSeries({ ...o, color: inst.c[k] || col, lineWidth: k === 'v' && inst.id === 'vwap' ? 2 : 1.5, lineType: def.step ? 1 : 0, lineStyle: def.step ? 2 : 0 });
+        : ch.addLineSeries({ ...o, color: inst.c[k] || col, lineWidth: st.w ?? (k === 'v' && inst.id === 'vwap' ? 2 : 1.5), lineType: def.step ? 1 : 0, lineStyle: st.s ?? (def.step ? 2 : 0) });
     }
     if (def.vol) ch.priceScale('vol').applyOptions({ scaleMargins: { top: 0.85, bottom: 0 } });
     if (def.levels) { const k = Object.keys(def.lines).find((k) => def.lines[k][1] !== 'hist'); if (k) for (const v of def.levels(inst.p)) inst._s[k].createPriceLine({ price: v, color: this.PAL.mute, lineWidth: 1, lineStyle: 2, axisLabelVisible: false }); }
@@ -156,7 +157,7 @@ export class ChartEngine {
     inst._s = null; inst._pane = null;
   }
   renderInst(inst: IndInst, fullSet: boolean) {
-    this.ensureInst(inst); const def = IND[inst.id], d = def.calc(this.bars, inst.p); inst._d = d; const B = this.bars;
+    this.ensureInst(inst); const def = IND[inst.id], d = def.calc(inst.id === 'vwap' ? this.vwapBars() : this.bars, inst.p); inst._d = d; const B = this.bars;
     for (const [k, s] of Object.entries(inst._s) as [string, any][]) {
       const a = d[k] || [], hist = def.lines[k][1] === 'hist';
       const pt = (i: number) => {
@@ -170,7 +171,14 @@ export class ChartEngine {
   }
   addInd(id: string) { const inst: IndInst = { u: uid(), id, p: { ...IND[id].p }, c: {} }; app.inds.push(inst); persistInds(); this.renderInst(inst, true); this.legend(); return inst; }
   removeInd(inst: IndInst) { this.dropInst(inst); app.inds = app.inds.filter((x) => x !== inst); persistInds(); this.legend(); }
-  toggleInd(inst: IndInst) { inst.hide = !inst.hide; if (inst._s) for (const s of Object.values(inst._s) as any[]) s.applyOptions({ visible: !inst.hide }); persistInds(); this.legend(); }
+  // Indexes (SPX, NDX...) have no volume, so VWAP weights each bar by the matching ETF's volume (SPY, QQQ...), minute by minute.
+  private vwapBars(): Bar[] {
+    const B = this.bars; if (B.some((b) => b.volume > 0)) return B;
+    const px = ({ SPX: 'SPY', NDX: 'QQQ', RUT: 'IWM', DJI: 'DIA', VIX: '' } as Record<string, string>)[app.cur]; if (!px) return B;
+    const vol = new Map<number, number>(); for (const b of agg(this.src(px), app.tf)) vol.set(b.time, b.volume);
+    return B.map((b) => ({ ...b, volume: vol.get(b.time) ?? 0 }));
+  }
+  toggleInd(inst: IndInst) { inst.hide = !inst.hide; if (inst._s) for (const [k, s] of Object.entries(inst._s) as [string, any][]) s.applyOptions({ visible: !inst.hide && inst.st?.[k]?.v !== false }); persistInds(); this.legend(); }
   updateInd(inst: IndInst) {
     const had = !!inst._pane; this.dropInst(inst); this.renderInst(inst, true);
     if (had && inst._pane) { const ord = app.inds.filter((i) => i._pane).map((i) => i._pane as Pane); for (const p of ord) this.el.panes.appendChild(p.el); this.panes.sort((a, b) => ord.indexOf(a) - ord.indexOf(b)); this.updateAxes(); }
@@ -374,6 +382,12 @@ export class ChartEngine {
     const r = ts.getVisibleLogicalRange();
     if (app.CS.sbreaks && r) { ctx.strokeStyle = hexA(this.PAL.mute, 0.5); ctx.lineWidth = 1; ctx.setLineDash([4, 4]); for (let i = Math.max(1, Math.floor(r.from)); i <= Math.min(this.bars.length - 1, Math.ceil(r.to)); i++) if (sid(this.bars[i].time) !== sid(this.bars[i - 1].time)) { const x = this.X(this.bars[i].time); if (x !== null) seg(ctx, x, 0, x, ph); } ctx.setLineDash([]); }
     for (const inst of app.inds) if (inst.id === 'vpvr' && !inst.hide && r) { const a = Math.max(0, Math.floor(r.from)), b = Math.min(this.bars.length - 1, Math.ceil(r.to)); drawProfile(g, this.bars.slice(a, b + 1), pw, (pw * inst.p.width) / 100, true, inst.p.rows, inst.p.va); }
+    for (const inst of app.inds) {
+      const def = IND[inst.id]; if (!def.fill || inst.hide || !inst._d || !r || inst.fill === 'none') continue; const [ka, kb, fc] = def.fill, A = inst._d[ka], Bv = inst._d[kb]; if (!A || !Bv) continue;
+      const a = Math.max(0, Math.floor(r.from) - 1), b = Math.min(this.bars.length - 1, Math.ceil(r.to) + 1), top: number[][] = [], bot: number[][] = [];
+      for (let i = a; i <= b; i++) { const u = A[i], l = Bv[i], x = this.X(this.bars[i].time); if (u == null || l == null || x == null) { if (top.length) { this.fillBand(ctx, top, bot, inst.fill || fc); top.length = 0; bot.length = 0; } continue; } const y1 = this.Y(u as number), y2 = this.Y(l as number); if (y1 == null || y2 == null) continue; top.push([x, y1]); bot.push([x, y2]); }
+      if (top.length) this.fillBand(ctx, top, bot, inst.fill || fc);
+    }
     this.paintScripts(ctx, pw, ph);
     if (!this.hideD) for (const d of this.draws) if (!d.hide) paint(g, d, d === this.sel, pw, ph);
     for (const L of this.riskLines()) {
@@ -482,6 +496,7 @@ export class ChartEngine {
       }
     }
   }
+  private fillBand(ctx: CanvasRenderingContext2D, top: number[][], bot: number[][], c: string) { ctx.fillStyle = c; ctx.beginPath(); top.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); for (let i = bot.length - 1; i >= 0; i--) ctx.lineTo(bot[i][0], bot[i][1]); ctx.closePath(); ctx.fill(); }
   private paintScriptAxis(ctx: CanvasRenderingContext2D, pw: number) {
     const ink = app.CS.textC || this.PAL.ink;
     for (const inst of SCR.on) { if (inst.hide || !inst.out) continue; for (const o of inst.out.objs) if (o.kind === 'hline' && !o.hidden && o.axis) { const y = this.Y(o.y); if (y != null) tag(ctx, f2(o.y), pw + 4, y, (o.color && o.color !== 'auto' ? o.color : ink).replace(/rgba\(([^,]+),([^,]+),([^,]+),[^)]+\)/, 'rgb($1,$2,$3)')); } }

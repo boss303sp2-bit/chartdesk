@@ -2,7 +2,7 @@ import { ReactNode, useEffect, useState } from 'react';
 import { app, bump, CS_PRESETS, CSDEF, makeFeed, persistInds, saveCS, toast, useApp } from '../core/app';
 import { addAlert } from '../core/alerts';
 import { INFO } from '../core/feed';
-import { IND, IndInst, OPTS, PL } from '../core/indicators';
+import { IND, IndInst, LineStyle, OPTS, PL } from '../core/indicators';
 import { cname } from '../core/options';
 import { bidOf, meas, Mode, plAt, RCDEF, saveRC, T, UNIT, UNM, undPx, valid, levels } from '../core/trading';
 import { f2, load, money, save, uid } from '../core/util';
@@ -46,27 +46,36 @@ function Indicators() {
     {!list.length && <p className="empty">No indicator matches.</p>}
   </Shell>;
 }
+// Indicator settings, TradingView style: Inputs and Style tabs (colour, width, line style and visibility per line, band fill).
 function IndSettings({ inst }: { inst: IndInst }) {
-  const d = IND[inst.id], [p, setP] = useState<Record<string, any>>({ ...inst.p }), [c, setC] = useState<Record<string, string>>({ ...inst.c });
-  return <Shell title={d.name} onSubmit={() => {
+  const d = IND[inst.id], [p, setP] = useState<Record<string, any>>({ ...d.p, ...inst.p }), [c, setC] = useState<Record<string, string>>({ ...inst.c });
+  const [st, setSt] = useState<Record<string, LineStyle>>(JSON.parse(JSON.stringify(inst.st || {}))), [fill, setFill] = useState(inst.fill || ''), [tab, setTab] = useState(Object.keys(d.p).length ? 'in' : 'st');
+  const lines = Object.entries(d.lines).filter(([, v]) => v[1] !== 'hist');
+  const setL = (k: string, o: LineStyle) => setSt((x) => ({ ...x, [k]: { ...x[k], ...o } }));
+  return <Shell wide title={d.name} onSubmit={() => {
     const np: Record<string, any> = {}; for (const [k, v] of Object.entries(p)) np[k] = OPTS[k] ? v : k === 'mult' ? Math.max(0.1, +v || d.p[k]) : Math.max(1, Math.round(+v) || d.p[k]);
-    inst.p = np; inst.c = Object.fromEntries(Object.entries(c).filter(([k, v]) => v.toLowerCase() !== d.lines[k][1].toLowerCase())); app.engine.updateInd(inst); close();
-  }} foot={<Foot extra={<button type="button" className="btn" style={{ marginRight: 'auto' }} onClick={() => { setP({ ...d.p }); setC({}); }}>Defaults</button>} />}>
-    <div className="frm">
-      {Object.entries(p).map(([k, v]) => <div key={k}><label htmlFor={'sp-' + k}>{PL[k] || k}</label>{OPTS[k]
-        ? <select id={'sp-' + k} value={v} onChange={(e) => setP({ ...p, [k]: e.target.value })}>{OPTS[k].map((o) => <option key={o}>{o}</option>)}</select>
-        : <input id={'sp-' + k} type="number" step={k === 'mult' ? 0.1 : 1} inputMode="decimal" value={v} onChange={(e) => setP({ ...p, [k]: e.target.value })} />}</div>)}
-      {Object.entries(d.lines).filter(([, v]) => v[1] !== 'hist').map(([k, [l, col]]) => <div key={k}><label>{l} colour</label><ColorBtn label={`${l} colour`} value={c[k] || col} onChange={(x) => setC((o: Record<string, string>) => ({ ...o, [k]: x }))} /></div>)}
+    inst.p = np; inst.c = Object.fromEntries(Object.entries(c).filter(([k, v]) => v.toLowerCase() !== d.lines[k][1].toLowerCase())); inst.st = st; inst.fill = fill || undefined; app.engine.updateInd(inst); close();
+  }} foot={<Foot extra={<button type="button" className="btn" style={{ marginRight: 'auto' }} onClick={() => { setP({ ...d.p }); setC({}); setSt({}); setFill(''); }}>Defaults</button>} />}>
+    <div className="tvset">
+      <nav>{Object.keys(d.p).length > 0 && <button type="button" aria-pressed={tab === 'in'} onClick={() => setTab('in')}>Inputs</button>}{lines.length > 0 && <button type="button" aria-pressed={tab === 'st'} onClick={() => setTab('st')}>Style</button>}</nav>
+      <div className="rows">
+        {tab === 'in' && Object.entries(p).map(([k, v]) => <div className="row" key={k}><span>{PL[k] || k}</span>{OPTS[k]
+          ? <select aria-label={PL[k] || k} value={v} onChange={(e) => setP({ ...p, [k]: e.target.value })}>{OPTS[k].map((o) => <option key={o}>{o}</option>)}</select>
+          : <input aria-label={PL[k] || k} type="number" step={k === 'mult' ? 0.1 : 1} inputMode="decimal" value={v} onChange={(e) => setP({ ...p, [k]: e.target.value })} />}</div>)}
+        {tab === 'st' && <>
+          {lines.map(([k, [l, col]]) => { const s = st[k] || {}; return <div className="row" key={k}>
+            <span className="pair"><input type="checkbox" aria-label={`Show ${l}`} checked={s.v !== false} onChange={(e) => setL(k, { v: e.target.checked })} />{l}</span>
+            <span className="pair"><ColorBtn label={`${l} colour`} value={c[k] || col} onChange={(x) => setC((o: Record<string, string>) => ({ ...o, [k]: x }))} />
+              <select aria-label={`${l} width`} value={s.w ?? (k === 'v' && inst.id === 'vwap' ? 2 : 1.5)} onChange={(e) => setL(k, { w: +e.target.value })}>{[1, 1.5, 2, 3, 4].map((w) => <option key={w} value={w}>{w}px</option>)}</select>
+              <select aria-label={`${l} style`} value={s.s ?? (d.step ? 2 : 0)} onChange={(e) => setL(k, { s: +e.target.value })}><option value={0}>Solid</option><option value={2}>Dashed</option><option value={1}>Dotted</option></select></span>
+          </div>; })}
+          {d.fill && <div className="row"><span className="pair"><input type="checkbox" aria-label="Background fill" checked={fill !== 'none'} onChange={(e) => setFill(e.target.checked ? '' : 'none')} />Background between bands</span>
+            {fill !== 'none' && <ColorBtn label="Fill colour" value={fill || d.fill[2]} onChange={(x) => setFill(x)} />}</div>}
+        </>}
+      </div>
     </div>
   </Shell>;
 }
-// TradingView-style symbol search: category chips, rich rows, live results from Schwab when connected.
-type Hit = { symbol: string; description: string; type: string; exchange?: string };
-const CATS: [string, string][] = [['all', 'All'], ['stock', 'Stocks'], ['fund', 'Funds'], ['future', 'Futures'], ['index', 'Indices']];
-const catOf = (t = '') => { t = t.toUpperCase(); return t.includes('FUTURE') ? 'future' : t.includes('INDEX') ? 'index' : /ETF|FUND|COLLECTIVE/.test(t) ? 'fund' : 'stock'; };
-const LOCAL_TYPE: Record<string, string> = { SPX: 'INDEX', NDX: 'INDEX', VIX: 'INDEX', SPY: 'ETF', QQQ: 'ETF', IWM: 'ETF' };
-const localHits = (): Hit[] => Object.keys(INFO).map((k) => ({ symbol: k, description: INFO[k][0], type: k.startsWith('/') ? 'FUTURE' : LOCAL_TYPE[k] || 'EQUITY', exchange: k.startsWith('/') ? 'CME' : k in LOCAL_TYPE && LOCAL_TYPE[k] === 'INDEX' ? 'Index' : 'US' }));
-const AV = ['#2962ff', '#089981', '#f23645', '#ff9800', '#9c27b0', '#00bcd4'];
 function SymbolSearch({ mode }: { mode: 'switch' | 'add' | 'cmp' }) {
   const [q, setQ] = useState(''), [cat, setCat] = useState('all'), [remote, setRemote] = useState<Hit[] | null>(null), [busy, setBusy] = useState(false);
   const Q = q.trim().toUpperCase();
@@ -246,6 +255,26 @@ function ImageDlg({ id }: { id: string }) {
   const t = T.journal.find((x) => x.id === id); if (!t) return null;
   return <Shell wide title={`${t.name} ×${t.q} · ${money(t.pl)} · ${t.why}`}><img src={t.img!} alt="Chart snapshot at close" className="big" /></Shell>;
 }
+// First-time Schwab setup for the built-in helper: your developer app's key, secret and callback URL.
+function SchwabSetup() {
+  const [k, setK] = useState(''), [s, setS] = useState(''), [cb, setCb] = useState('https://127.0.0.1:8182'), [busy, setBusy] = useState(false);
+  return <Shell title="Connect Schwab" onSubmit={async () => {
+    if (!k.trim() || !s.trim()) return toast('Enter both the app key and the secret.');
+    setBusy(true);
+    try { const j = await (await fetch(`${app.CS.helper}/setup`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ app_key: k, app_secret: s, callback_url: cb }) })).json();
+      if (!j.ok) { toast(j.error || 'Could not save.'); setBusy(false); return; }
+      if (app.CS.src !== 'schwab') { app.CS.src = 'schwab'; saveCS(); makeFeed(); }
+      toast('Saved. Schwab’s login page is opening in your browser.'); close();
+    } catch { toast('The helper is not running. Restart ChartDesk.'); setBusy(false); }
+  }} foot={<Foot ok={busy ? 'Saving…' : 'Save and log in'} />}>
+    <div className="frm">
+      <p className="full pad0">From your app at developer.schwab.com (My Apps). They stay on this PC in %APPDATA%\ChartDesk.</p>
+      <div className="full"><label htmlFor="sk">App key</label><input id="sk" autoFocus autoComplete="off" value={k} onChange={(e) => setK(e.target.value)} /></div>
+      <div className="full"><label htmlFor="ss">Secret</label><input id="ss" type="password" autoComplete="off" value={s} onChange={(e) => setS(e.target.value)} /></div>
+      <div className="full"><label htmlFor="sc">Callback URL</label><input id="sc" value={cb} onChange={(e) => setCb(e.target.value)} /></div>
+    </div>
+  </Shell>;
+}
 function Confirm({ text, ok, title, okText }: { text: string; ok: () => void; title?: string; okText?: string }) {
   return <Shell title={title || 'Confirm order'} onSubmit={() => { close(); ok(); }} foot={<Foot ok={okText || 'Send order'} />}><p className="pad">{text}</p></Shell>;
 }
@@ -264,6 +293,7 @@ export function Dialogs() {
     case 'position': return <PositionDlg id={m.id} />;
     case 'image': return <ImageDlg id={m.id} />;
     case 'confirm': return <Confirm text={m.text} ok={m.ok} title={m.title} okText={m.okText} />;
+    case 'schwab': return <SchwabSetup />;
     case 'script': return <ScriptSettings u={m.u} close={close} ColorBtn={ColorBtn} />;
   }
   return null;

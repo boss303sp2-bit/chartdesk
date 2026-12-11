@@ -78,8 +78,11 @@ let lastAcct = 0;
 export async function syncAccount(force = false) {
   if (app.feed.kind !== 'schwab' || (!force && Date.now() - lastAcct < 3000)) return; lastAcct = Date.now(); const H = app.CS.helper;
   try {
-    const [a, o, st] = await Promise.all([fetch(`${H}/account`).then((r) => r.json()), fetch(`${H}/orders`).then((r) => r.json()), fetch(`${H}/status`).then((r) => r.json())]);
-    T.acct = a; T.stream = st; T.orders = o.orders || [];
+    const st = await fetch(`${H}/status`).then((r) => r.json()); const was = T.stream?.auth; T.stream = st;
+    if (was && was !== 'ok' && st.auth === 'ok') { toast('Connected to Schwab.'); app.engine?.reload(true); }
+    if (st.auth && st.auth !== 'ok') { bump(); return; }
+    const [a, o] = await Promise.all([fetch(`${H}/account`).then((r) => r.json()), fetch(`${H}/orders`).then((r) => r.json())]);
+    T.acct = a; T.orders = o.orders || [];
     for (const x of T.orders) {
       const prev = seenStatus[x.id]; seenStatus[x.id] = x.status;
       if (prev && prev !== x.status) {

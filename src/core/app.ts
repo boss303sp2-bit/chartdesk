@@ -63,7 +63,7 @@ export const app = {
 
 export const persistUi = () => { const u = app.ui; save('panel', u.panel); save('panelOpen', u.panelOpen); save('bpTab', u.bpTab); save('bpSize', u.bpSize); save('bpH', u.bpH); };
 export const saveCS = () => save('cs', app.CS);
-export const persistInds = () => save('inds', app.inds.map(({ u, id, p, c, hide }) => ({ u, id, p, c, hide })));
+export const persistInds = () => save('inds', app.inds.map(({ u, id, p, c, st, fill, hide }) => ({ u, id, p, c, st, fill, hide })));
 
 export function toast(text: string) {
   const t = { id: uid(), text }; app.ui.toasts = [...app.ui.toasts.slice(-2), t]; bump();

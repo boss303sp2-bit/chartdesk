@@ -21,25 +21,27 @@ export function dayLevels(b: Bar[]): (Day | null)[] {
 
 export interface IndDef {
   name: string; short?: string; cat: string; ov?: boolean; step?: boolean; vol?: boolean; titles?: boolean; canvas?: boolean;
-  p: Record<string, any>; lines: Record<string, [string, string]>; levels?: (p: any) => number[];
+  p: Record<string, any>; lines: Record<string, [string, string]>; fill?: [string, string, string]; levels?: (p: any) => number[];
   calc: (b: Bar[], p: any) => Record<string, Arr>;
 }
-export interface IndInst { u: string; id: string; p: Record<string, any>; c: Record<string, string>; hide?: boolean; _s?: any; _pane?: any; _d?: Record<string, Arr> }
+export interface LineStyle { w?: number; s?: number; v?: boolean }
+export interface IndInst { u: string; id: string; p: Record<string, any>; c: Record<string, string>; st?: Record<string, LineStyle>; fill?: string; hide?: boolean; _s?: any; _pane?: any; _d?: Record<string, Arr> }
 
 export const IND: Record<string, IndDef> = {
   sma: { name: 'Moving Average', short: 'MA', cat: 'Trend', ov: true, p: { len: 20, src: 'close' }, lines: { ma: ['MA', '#2962ff'] }, calc: (b, p) => ({ ma: sma(b.map((x) => x[p.src]), p.len) }) },
   ema: { name: 'Moving Average Exponential', short: 'EMA', cat: 'Trend', ov: true, p: { len: 9, src: 'close' }, lines: { ma: ['EMA', '#ff9800'] }, calc: (b, p) => ({ ma: ema(b.map((x) => x[p.src]), p.len) }) },
-  vwap: { name: 'VWAP', cat: 'Volume', ov: true, p: { mult: 1, bands: 'off' }, lines: { v: ['VWAP', '#2962ff'], u: ['Upper band', '#4caf50'], l: ['Lower band', '#4caf50'] }, calc: (b, p) => {
+  vwap: { name: 'VWAP', cat: 'Volume', ov: true, p: { anchor: 'Session', vsrc: 'hlc3', bands: 'off', mult: 1 }, lines: { v: ['VWAP', '#2962ff'], u: ['Upper band', '#4caf50'], l: ['Lower band', '#4caf50'] }, fill: ['u', 'l', 'rgba(76,175,80,0.1)'], calc: (b, p) => {
     let s: number | null = null, pv = 0, v = 0, q = 0; const o = { v: [] as Arr, u: [] as Arr, l: [] as Arr };
+    const per = (t: number) => { const id = sid(t); if (p.anchor === 'Week') return Math.floor((id + 3) / 7); if (p.anchor === 'Month') { const d = new Date(id * 86400000); return d.getUTCFullYear() * 12 + d.getUTCMonth(); } return id; };
     for (const x of b) {
-      const id = sid(x.time); if (id !== s) { s = id; pv = v = q = 0; }
-      const tp = (x.high + x.low + x.close) / 3; pv += tp * x.volume; v += x.volume; q += tp * tp * x.volume;
+      const id = per(x.time); if (id !== s) { s = id; pv = v = q = 0; }
+      const tp = p.vsrc === 'close' ? x.close : p.vsrc === 'hl2' ? (x.high + x.low) / 2 : p.vsrc === 'ohlc4' ? (x.open + x.high + x.low + x.close) / 4 : (x.high + x.low + x.close) / 3; pv += tp * x.volume; v += x.volume; q += tp * tp * x.volume;
       const w = v ? pv / v : tp, sd = Math.sqrt(Math.max(0, (v ? q / v : 0) - w * w));
       o.v.push(w); o.u.push(p.bands === 'on' ? w + sd * p.mult : null); o.l.push(p.bands === 'on' ? w - sd * p.mult : null);
     }
     return o;
   } },
-  bb: { name: 'Bollinger Bands', short: 'BB', cat: 'Volatility', ov: true, p: { len: 20, mult: 2 }, lines: { m: ['Basis', '#ff6d00'], u: ['Upper', '#2962ff'], l: ['Lower', '#2962ff'] }, calc: (b, p) => {
+  bb: { name: 'Bollinger Bands', short: 'BB', cat: 'Volatility', ov: true, p: { len: 20, mult: 2 }, lines: { m: ['Basis', '#ff6d00'], u: ['Upper', '#2962ff'], l: ['Lower', '#2962ff'] }, fill: ['u', 'l', 'rgba(41,98,255,0.06)'], calc: (b, p) => {
     const c = b.map((x) => x.close), m = sma(c, p.len), sd = stdev(c, p.len, m);
     return { m, u: m.map((v, i) => (v == null ? null : v + p.mult * (sd[i] as number))), l: m.map((v, i) => (v == null ? null : v - p.mult * (sd[i] as number))) };
   } },
@@ -83,7 +85,7 @@ export const IND: Record<string, IndDef> = {
     const k = sm(raw, p.smooth); return { k, d: sm(k, p.d) };
   } },
 };
-export const PL: Record<string, string> = { rows: 'Rows', va: 'Value area %', width: 'Width % of chart', orm: 'Opening range minutes', len: 'Length', src: 'Source', mult: 'Multiplier', bands: 'Bands',
+export const PL: Record<string, string> = { rows: 'Rows', va: 'Value area %', width: 'Width % of chart', orm: 'Opening range minutes', len: 'Length', src: 'Source', mult: 'Band multiplier', bands: 'Bands', anchor: 'Anchor period', vsrc: 'Source',
   ma: 'MA length', ob: 'Overbought', os: 'Oversold', fast: 'Fast length', slow: 'Slow length', sig: 'Signal length', k: '%K length', d: '%D smoothing', smooth: '%K smoothing' };
-export const OPTS: Record<string, string[]> = { src: ['close', 'open', 'high', 'low'], bands: ['on', 'off'] };
-export const shortName = (i: IndInst) => { const d = IND[i.id], ps = Object.entries(i.p).filter(([k]) => k !== 'bands').map(([, v]) => v); return (d.short || d.name) + (ps.length ? ' ' + ps.join(' ') : ''); };
+export const OPTS: Record<string, string[]> = { src: ['close', 'open', 'high', 'low'], bands: ['on', 'off'], anchor: ['Session', 'Week', 'Month'], vsrc: ['hlc3', 'close', 'hl2', 'ohlc4'] };
+export const shortName = (i: IndInst) => { const d = IND[i.id], ps = Object.entries(i.p).filter(([k]) => !['bands', 'vsrc', 'mult'].includes(k) || (k === 'mult' && i.id !== 'vwap')).map(([, v]) => v); return (d.short || d.name) + (ps.length ? ' ' + ps.join(' ') : ''); };
