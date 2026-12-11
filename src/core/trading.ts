@@ -76,7 +76,7 @@ export function exIndex(iso: string) {
 }
 let lastAcct = 0;
 export async function syncAccount(force = false) {
-  if (app.feed.kind !== 'schwab' || (!force && Date.now() - lastAcct < 3000)) return; lastAcct = Date.now(); const H = app.CS.helper;
+  if (app.feed.kind !== 'schwab' || (!force && Date.now() - lastAcct < 5000)) return; lastAcct = Date.now(); const H = app.CS.helper;
   try {
     const st = await fetch(`${H}/status`).then((r) => r.json()); const was = T.stream?.auth; T.stream = st;
     if (was && was !== 'ok' && st.auth === 'ok') { toast('Connected to Schwab.'); (app.feed as any).refreshEmpty?.(); }

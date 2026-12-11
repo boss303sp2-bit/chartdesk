@@ -11,7 +11,7 @@ and serves the app on http://localhost:8787:
 First draft: it has not been run against a live Schwab account yet. Start with "python helper.py --debug"
 the first time so unexpected message shapes get printed.
 """
-import argparse, asyncio, datetime as dt, json, os, sys, warnings
+import argparse, asyncio, time, datetime as dt, json, os, sys, warnings
 warnings.filterwarnings('ignore')  # hide library deprecation notices in the helper window
 from contextlib import asynccontextmanager
 
@@ -252,8 +252,7 @@ async def search(q: str):
     return {'results': out[:60]}
 
 
-@app.get('/history')
-async def history(symbol: str, days: int = 5, freq: str = '1m'):
+async def _history(symbol: str, days: int = 5, freq: str = '1m'):
     """Price history. freq 1m = minute bars (recent days), 30m = 30-minute bars (months), day = daily bars (years)."""
     end = dt.datetime.now(dt.timezone.utc); c = state['client']; s = to_schwab(symbol)
     if freq == 'day':
@@ -271,6 +270,24 @@ async def history(symbol: str, days: int = 5, freq: str = '1m'):
     except Exception as e:
         if DEBUG: print('quote failed', e)
     return {'bars': bars, 'prevClose': prev or j.get('previousClose'), 'name': name}
+
+_hist_cache = {}
+@app.get('/history')
+async def history(symbol: str, days: int = 5, freq: str = '1m'):
+    """Cached for 20 s, and retried when Schwab says "too many requests" (it allows about 120 calls a minute)."""
+    if state['client'] is None: return JSONResponse({'error': 'not logged in to Schwab yet', 'bars': []}, status_code=503)
+    key = (symbol, days, freq); hit = _hist_cache.get(key)
+    if hit and time.time() - hit[0] < 20: return hit[1]
+    out = {'bars': []}
+    for attempt in range(4):
+        try:
+            out = await _history(symbol, days, freq)
+        except Exception as e:
+            print('history', symbol, freq, 'failed:', e); out = {'bars': [], 'error': str(e)[:200]}
+        if out.get('bars') or attempt == 3: break
+        await asyncio.sleep(1.5 * (attempt + 1))
+    if out.get('bars'): _hist_cache[key] = (time.time(), out)
+    return out
 
 
 @app.get('/status')

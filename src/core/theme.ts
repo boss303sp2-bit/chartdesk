@@ -14,10 +14,13 @@ export const THEME_PRESETS: Record<string, Partial<Theme>> = {
   'Paper': { mode: 'light', acc: '#1e53e5', bg: '#f7f3ea', pop: '#fffdf8', ink: '#2b2a27', mute: '#7a756b', line: '#e4dccb', hov: '#efe8d9' },
 };
 export function applyTheme() {
-  const r = document.documentElement.style;
-  r.colorScheme = TH.mode === 'system' ? 'light dark' : TH.mode;
+  const r = document.documentElement.style, dark = TH.mode === 'dark' || (TH.mode === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light'; r.colorScheme = dark ? 'dark' : 'light';
   for (const [k, , v] of SLOTS) { if (TH[k]) r.setProperty(v, TH[k] as string); else r.removeProperty(v); }
   // the selected-button tint follows the accent
   if (TH.acc) r.setProperty('--actbg', `color-mix(in srgb, ${TH.acc} 18%, transparent)`); else r.removeProperty('--actbg');
 }
 export const saveTheme = () => { save('theme', TH); applyTheme(); };
+
+// follow Windows when the theme is Auto
+try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (TH.mode === 'system') applyTheme(); }); } catch { /* old webview */ }

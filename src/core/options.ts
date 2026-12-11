@@ -31,7 +31,7 @@ const chain: Record<string, any> = {};
 let lastFetch: Record<string, number> = {};
 export function refreshChain(ex: number) {
   if (app.feed.kind !== 'schwab') return;
-  const e = exps[ex]; if (!e || Date.now() - (lastFetch[e.iso] || 0) < 2000) return; lastFetch[e.iso] = Date.now();
+  const e = exps[ex]; if (!e || Date.now() - (lastFetch[e.iso] || 0) < 5000) return; // Schwab allows about 120 requests a minute lastFetch[e.iso] = Date.now();
   fetch(`${app.CS.helper}/chain?symbol=SPY&date=${e.iso}`).then((r) => r.json()).then((j) => { chain[e.iso] = j; }).catch(() => {});
 }
 const real = (k: number, c: boolean, ex: number) => chain[exps[ex]?.iso]?.[c ? 'C' : 'P']?.[String(k)];
