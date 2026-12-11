@@ -60,14 +60,16 @@ const ta = {
 };
 const color = { rgba: (r: number, g: number, b: number, a = 1) => `rgba(${r},${g},${b},${a})`, alpha: (c: string, a: number) => { const m = /^#([0-9a-f]{6})/i.exec(c); if (!m) return c; const n = parseInt(m[1], 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; } };
 
-// New York clock for a chart time (chart times are your local wall-clock seconds)
+// New York clock for a chart time (chart times are your local wall-clock seconds). Pure arithmetic, cached DST per year: fast enough for every bar.
+const dstCache = new Map<number, [number, number]>();
 function nyOff(utc: number) {
-  const y = new Date(utc * 1000).getUTCFullYear(), mar1 = Date.UTC(y, 2, 1) / 1000, nov1 = Date.UTC(y, 10, 1) / 1000;
-  const dow = (s: number) => new Date(s * 1000).getUTCDay(), start = mar1 + ((7 - dow(mar1)) % 7 + 7) * 86400 + 7 * 3600, end = nov1 + ((7 - dow(nov1)) % 7) * 86400 + 6 * 3600;
-  return utc >= start && utc < end ? -4 * 3600 : -5 * 3600;
+  const y = 1970 + Math.floor(utc / 31556952); let r = dstCache.get(y);
+  if (!r) { const mar1 = Date.UTC(y, 2, 1) / 1000, nov1 = Date.UTC(y, 10, 1) / 1000, dow = (s: number) => (Math.floor(s / 86400) + 4) % 7;
+    r = [mar1 + ((7 - dow(mar1)) % 7 + 7) * 86400 + 7 * 3600, nov1 + ((7 - dow(nov1)) % 7) * 86400 + 6 * 3600]; dstCache.set(y, r); }
+  return utc >= r[0] && utc < r[1] ? -4 * 3600 : -5 * 3600;
 }
 const utcOf = (t: number) => t - tz;
-function nyTime(t: number) { const u = utcOf(t), off = nyOff(u), d = new Date((u + off) * 1000); return { h: d.getUTCHours(), m: d.getUTCMinutes(), dow: d.getUTCDay(), day: Math.floor((u + off) / 86400), off, utc: u }; }
+function nyTime(t: number) { const u = utcOf(t), off = nyOff(u), s = u + off, day = Math.floor(s / 86400), sod = s - day * 86400; return { h: Math.floor(sod / 3600), m: Math.floor((sod % 3600) / 60), dow: (day + 4) % 7, day, off, utc: u }; }
 
 // Daily bars for the symbol: Schwab daily history plus days built from the minute bars
 function dailyBars(sym: string): Bar[] {

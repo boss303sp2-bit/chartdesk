@@ -172,6 +172,8 @@ export class ChartEngine {
   addInd(id: string) { const inst: IndInst = { u: uid(), id, p: { ...IND[id].p }, c: {} }; app.inds.push(inst); persistInds(); this.renderInst(inst, true); this.legend(); return inst; }
   removeInd(inst: IndInst) { this.dropInst(inst); app.inds = app.inds.filter((x) => x !== inst); persistInds(); this.legend(); }
   // Indexes (SPX, NDX...) have no volume, so VWAP weights each bar by the matching ETF's volume (SPY, QQQ...), minute by minute.
+  // does the chart show this symbol (main symbol, a compare line, or the ETF behind an index VWAP)?
+  uses(sym: string) { return sym === app.cur || this.cmps.some((c) => c.sym === sym) || (sym === ({ SPX: 'SPY', NDX: 'QQQ', RUT: 'IWM', DJI: 'DIA' } as Record<string, string>)[app.cur]); }
   private vwapBars(): Bar[] {
     const B = this.bars; if (B.some((b) => b.volume > 0)) return B;
     const px = ({ SPX: 'SPY', NDX: 'QQQ', RUT: 'IWM', DJI: 'DIA', VIX: '' } as Record<string, string>)[app.cur]; if (!px) return B;
@@ -433,11 +435,12 @@ export class ChartEngine {
     const now = Date.now();
     for (const inst of SCR.on) {
       if (inst.hide) { this.dropScriptSeries(inst); continue; }
-      const key = app.cur + '|' + app.tf + '|' + this.bars.length + '|' + (docOf(inst)?.src ?? '');
-      if (!force && inst._key === key && now - (inst._ran || 0) < 1000) continue;
+      const key = app.cur + '|' + app.tf + '|' + this.bars.length + '|' + (docOf(inst)?.src.length ?? 0) + '|' + JSON.stringify(inst.p).length;
+      if (!force && inst._key === key && now - (inst._ran || 0) < Math.max(1000, (inst.out?.ms || 0) * 60)) continue; // heavy scripts refresh less often on live ticks
       inst._key = key;
+      const full = force || (inst as any)._n !== this.bars.length; (inst as any)._n = this.bars.length;
       runScript(inst, this.bars, app.cur, app.tf);
-      this.syncScriptSeries(inst, true);
+      this.syncScriptSeries(inst, full);
     }
   }
   private syncScriptSeries(inst: ScriptInst, full: boolean) {
@@ -446,8 +449,10 @@ export class ChartEngine {
       seen.add(p.name); let s = have[p.name];
       const opt: any = { color: p.color || this.PAL.ink, lineWidth: Math.max(1, Math.min(4, p.width)), priceLineVisible: false, lastValueVisible: true, crosshairMarkerVisible: false, lineStyle: p.style === 'dashed' ? 2 : p.style === 'dotted' ? 1 : 0, lineType: p.style === 'step' ? 1 : 0, title: '' };
       if (p.pane) { opt.priceScaleId = 'scr-' + inst.u; }
+      const isNew = !s;
       if (!s) { s = have[p.name] = (this.chart as any).addLineSeries(opt); if (p.pane) this.chart.priceScale('scr-' + inst.u).applyOptions({ scaleMargins: { top: 0.75, bottom: 0.02 } }); }
-      else s.applyOptions(opt);
+      else if (full) s.applyOptions(opt);
+      if (!full && !isNew) { const i = this.bars.length - 1, v = p.values[i]; if (i >= 0 && v != null) s.update({ time: this.bars[i].time, value: v } as any); continue; }
       s.setData(this.bars.map((b, i) => (p.values[i] == null ? { time: b.time } : { time: b.time, value: p.values[i] })) as any);
     }
     for (const k of Object.keys(have)) if (!seen.has(k)) { try { this.chart.removeSeries(have[k]); } catch { /* */ } delete have[k]; }

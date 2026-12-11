@@ -72,6 +72,6 @@ export function toast(text: string) {
 
 export function makeFeed() {
   app.feed?.close();
-  app.feed = app.CS.src === 'schwab' ? new SchwabFeed(app.CS.helper.replace(/\/$/, ''), (fit?: boolean) => { app.engine?.reload(!!fit); bump(); }) : new SimFeed();
+  app.feed = app.CS.src === 'schwab' ? new SchwabFeed(app.CS.helper.replace(/\/$/, ''), (fit?: boolean, sym?: string) => { if (!sym || app.engine?.uses(sym)) app.engine?.reload(!!fit && sym === app.cur); bump(); }) : new SimFeed();
   for (const s of new Set([...app.watch, app.cur, 'SPX', 'SPY'])) app.feed.ensure(s);
 }

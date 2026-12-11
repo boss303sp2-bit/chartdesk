@@ -13,7 +13,7 @@ export interface PWork { id: string; side: 'BUY' | 'SELL'; k: number; cp: 'C' | 
 export interface Fill { symbol: string; side: 'BUY' | 'SELL'; qty: number; price: number; t: number; effect?: string }
 export interface Trade { id: string; name: string; q: number; entry: number; exit: number; pl: number; why: string; tag: string; tin: number; tout: number; img: string | null }
 
-export const RCDEF = { mode: 'und' as Mode, on: true, d: { und: { sl: 10, tp: 20, tr: 0 }, spy: { sl: 1, tp: 2, tr: 0 }, prem: { sl: 30, tp: 50, tr: 0 } }, lim: 500, max: 10, mt: 0 };
+export const RCDEF = { mode: 'und' as Mode, on: true, d: { und: { sl: 10, tp: 20, tr: 0 }, spy: { sl: 1, tp: 2, tr: 0 }, prem: { sl: 30, tp: 50, tr: 0 } }, lim: 500, max: 10, mt: 0, auto: 'off' as 'off' | 'today' | 'all' };
 export const T = {
   RC: { ...RCDEF, ...load('risk', {}) } as typeof RCDEF,
   pos: [] as Position[], realized: 0, locked: false, trades: 0,
@@ -79,7 +79,7 @@ export async function syncAccount(force = false) {
   if (app.feed.kind !== 'schwab' || (!force && Date.now() - lastAcct < 3000)) return; lastAcct = Date.now(); const H = app.CS.helper;
   try {
     const st = await fetch(`${H}/status`).then((r) => r.json()); const was = T.stream?.auth; T.stream = st;
-    if (was && was !== 'ok' && st.auth === 'ok') { toast('Connected to Schwab.'); app.engine?.reload(true); }
+    if (was && was !== 'ok' && st.auth === 'ok') { toast('Connected to Schwab.'); (app.feed as any).refreshEmpty?.(); }
     if (st.auth && st.auth !== 'ok') { bump(); return; }
     const [a, o] = await Promise.all([fetch(`${H}/account`).then((r) => r.json()), fetch(`${H}/orders`).then((r) => r.json())]);
     T.acct = a; T.orders = o.orders || [];
@@ -97,7 +97,7 @@ export async function syncAccount(force = false) {
       for (const bp of a.positions || []) {
         if (bp.asset !== 'OPTION' || bp.qty <= 0) continue; const c = parseOcc(bp.symbol); if (!c) continue;
         const ex = exIndex(c.iso), old = keep[bp.symbol], pend = pendingRisk[bp.symbol];
-        const p: Position = old || { id: bp.symbol, k: c.k, cp: c.cp, ex, q: bp.qty, px: bp.avg, u0: { und: undPx('und'), spy: undPx('spy') }, r: pend?.r || null, tag: pend?.tag || '', tin: Date.now() };
+        const p: Position = old || { id: bp.symbol, k: c.k, cp: c.cp, ex, q: bp.qty, px: bp.avg, u0: { und: undPx('und'), spy: undPx('spy') }, r: pend?.r || null, tag: pend?.tag || '', tin: pend ? Date.now() : 0 };
         if (old && bp.qty > old.q) for (const m of ['und', 'spy'] as const) old.u0[m] = (old.u0[m] * old.q + undPx(m) * (bp.qty - old.q)) / bp.qty;
         p.q = bp.qty; p.px = bp.avg; if (!old && p.r) p.r.best = meas(p); delete pendingRisk[bp.symbol]; next.push(p);
       }
@@ -119,8 +119,9 @@ function pxAt(sym: 'SPX' | 'SPY', t: number) {
 export function placeEntries() {
   for (const p of T.pos) {
     const sym = occ(p.k, p.cp, p.ex), buys = T.fills.filter((f) => f.symbol === sym && f.side === 'BUY' && f.effect !== 'CLOSING').sort((a, b) => b.t - a.t);
-    let need = p.q, wu = 0, ws = 0, n = 0;
-    for (const f of buys) { if (need <= 0) break; const q = Math.min(need, f.qty), a = pxAt('SPX', f.t), b = pxAt('SPY', f.t); if (a == null || b == null) continue; wu += a * q; ws += b * q; n += q; need -= q; p.tin = Math.min(p.tin, f.t); }
+    let need = p.q, wu = 0, ws = 0, n = 0, first = 0;
+    for (const f of buys) { if (need <= 0) break; const q = Math.min(need, f.qty); first = first ? Math.min(first, f.t) : f.t; need -= q; const a = pxAt('SPX', f.t), b = pxAt('SPY', f.t); if (a == null || b == null) continue; wu += a * q; ws += b * q; n += q; }
+    if (first && live()) p.tin = first;
     if (n) { p.u0 = { und: wu / n, spy: ws / n }; }
   }
 }
@@ -247,6 +248,11 @@ function workTick() {
     if (w.side === 'SELL' && q.bid >= w.px) { T.pw.splice(T.pw.indexOf(w), 1); const p = held(w); if (p) { const pl = closeQty(p, Math.min(w.n, p.q), q.bid, 'Limit'); toast(`Practice sell filled: ${cname(w)} @ ${f2(q.bid)} (${money(pl)})`); } }
   }
 }
+// Positions opened today (intraday) vs held from earlier days (swing). Unknown open time counts as swing.
+export const isToday = (p: Position) => !!p.tin && new Date(p.tin).toDateString() === new Date().toDateString();
+// Auto-close applies to: nothing ('off'), only today's positions ('today'), or every position ('all').
+export const autoFor = (p: Position) => T.RC.auto === 'all' || (T.RC.auto === 'today' && isToday(p));
+const warned: Record<string, string> = {};
 export function riskTick(skip?: Position | null) {
   workTick();
   for (const p of T.pos.slice()) {
@@ -257,14 +263,22 @@ export function riskTick(skip?: Position | null) {
       else { r.best = Math.min(r.best ?? v, v); const ts = r.best + r.tr; r.sl = r.sl == null ? ts : Math.min(r.sl, ts); }
     }
     const low = r.m === 'prem' || call, hs = r.sl != null && (low ? v <= r.sl : v >= r.sl), ht = r.tp != null && (low ? v >= r.tp : v <= r.tp);
+    if ((hs || ht) && !autoFor(p)) {
+      // auto-close is off for this position: just tell you once
+      const k = (hs ? 'sl' : 'tp') + (hs ? r.sl : r.tp); if (warned[p.id] !== k) { warned[p.id] = k; toast(`${hs ? 'Stop' : 'Target'} reached on ${cname(p)} — not closing it (auto-close is ${T.RC.auto === 'off' ? 'off' : 'for intraday positions only'}).`); beep(); }
+      continue;
+    }
     if (hs || ht) {
       const name = cname(p), q = p.q, why = hs ? (r.tr > 0 ? 'Trailing stop' : 'Stop loss') : 'Take profit', pl = closeQty(p, q, bid, why, true);
       toast(`${why}: sold ${q} ${name} @ ${f2(bid)} (${money(pl)})`); beep();
     }
   }
-  if (T.RC.lim > 0 && !T.locked && T.realized + openPL() <= -T.RC.lim) {
-    for (const p of T.pos.slice()) closeQty(p, p.q, bidOf(p), 'Daily loss limit', true);
-    T.locked = true; toast(`Daily loss limit of ${money(T.RC.lim)} hit. Positions closed, new orders blocked.`); beep();
+  // the daily loss limit counts today's trades only (realized + open P/L of positions opened today), never swing positions
+  const dayOpen = T.pos.filter(isToday).reduce((a, p) => a + (bidOf(p) - p.px) * 100 * p.q, 0);
+  if (T.RC.lim > 0 && !T.locked && T.realized + dayOpen <= -T.RC.lim) {
+    const close = T.pos.filter((p) => autoFor(p) && isToday(p));
+    for (const p of close) closeQty(p, p.q, bidOf(p), 'Daily loss limit', true);
+    T.locked = true; toast(`Daily loss limit of ${money(T.RC.lim)} hit. ${close.length ? 'Today\'s positions closed, n' : 'N'}ew orders blocked.`); beep();
   }
 }
 export function totals() {

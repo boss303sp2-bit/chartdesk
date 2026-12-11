@@ -215,10 +215,10 @@ function ChartSettings() {
   </Shell>;
 }
 function RiskSettings() {
-  const RC = T.RC, [m, setM] = useState<Mode>(RC.mode), [d, setD] = useState({ ...RC.d }), [on, setOn] = useState(RC.on), [lim, setLim] = useState(String(RC.lim)), [mt, setMt] = useState(String(RC.mt)), [mx, setMx] = useState(String(RC.max));
+  const RC = T.RC, [m, setM] = useState<Mode>(RC.mode), [d, setD] = useState({ ...RC.d }), [on, setOn] = useState(RC.on), [lim, setLim] = useState(String(RC.lim)), [mt, setMt] = useState(String(RC.mt)), [auto, setAuto] = useState(RC.auto || 'off'), [mx, setMx] = useState(String(RC.max));
   const u = UNIT[m], cur = d[m], setCur = (k: string, x: string) => setD({ ...d, [m]: { ...cur, [k]: Math.max(0, +x || 0) } });
   return <Shell title="Risk settings" onSubmit={() => {
-    Object.assign(RC, { mode: m, d, on, lim: Math.max(0, Math.round(+lim || 0)), mt: Math.max(0, Math.round(+mt || 0)), max: Math.max(1, Math.round(+mx) || 10) }); saveRC(); close(); toast('Risk settings saved');
+    Object.assign(RC, { mode: m, d, on, auto, lim: Math.max(0, Math.round(+lim || 0)), mt: Math.max(0, Math.round(+mt || 0)), max: Math.max(1, Math.round(+mx) || 10) }); saveRC(); close(); toast('Risk settings saved');
   }} foot={<Foot extra={<button type="button" className="btn" style={{ marginRight: 'auto' }} onClick={() => { T.realized = 0; T.trades = 0; T.locked = false; close(); toast('Day reset: realized P/L and trade count cleared, orders unblocked. The journal keeps every trade.'); }}>Reset day</button>} />}>
     <div className="frm">
       <div className="full"><label htmlFor="cMode">Default stop type</label><select id="cMode" value={m} onChange={(e) => setM(e.target.value as Mode)}><option value="und">SPX level (points)</option><option value="spy">SPY level (points)</option><option value="prem">Option price (%)</option></select></div>
@@ -226,11 +226,12 @@ function RiskSettings() {
       <div><label htmlFor="cTp">Target distance ({u})</label><input id="cTp" type="number" min={0} step={0.01} value={cur.tp} onChange={(e) => setCur('tp', e.target.value)} /></div>
       <div><label htmlFor="cTr">Trail ({u}, 0 = off)</label><input id="cTr" type="number" min={0} step={0.01} value={cur.tr} onChange={(e) => setCur('tr', e.target.value)} /></div>
       <div><label htmlFor="cOn">Attach to new orders</label><select id="cOn" value={on ? '1' : '0'} onChange={(e) => setOn(e.target.value === '1')}><option value="1">Yes</option><option value="0">No</option></select></div>
+      <div className="full"><label htmlFor="cAuto">Auto-close at stop / target</label><select id="cAuto" value={auto} onChange={(e) => setAuto(e.target.value as any)}><option value="off">Off — show the lines and alert me, never sell</option><option value="today">Intraday positions only (opened today)</option><option value="all">All positions</option></select></div>
       <div className="full sh">Overtrading guard</div>
       <div><label htmlFor="cLim">Daily loss limit ($, 0 = off)</label><input id="cLim" type="number" min={0} step={1} value={lim} onChange={(e) => setLim(e.target.value)} /></div>
       <div><label htmlFor="cMt">Max trades per day (0 = off)</label><input id="cMt" type="number" min={0} step={1} value={mt} onChange={(e) => setMt(e.target.value)} /></div>
       <div><label htmlFor="cMax">Max contracts per order</label><input id="cMax" type="number" min={1} step={1} value={mx} onChange={(e) => setMx(e.target.value)} /></div>
-      <p className="rks full">When open plus realized loss reaches the daily limit, every position is closed and new orders are blocked until you reset the day. These limits only apply to orders placed in ChartDesk.</p>
+      <p className="rks full">The daily loss limit counts only today's trades (swing positions held from earlier days are ignored). When it's reached, new orders are blocked until you reset the day, and today's positions are closed if auto-close allows it. These limits only apply to orders placed in ChartDesk.</p>
     </div>
   </Shell>;
 }

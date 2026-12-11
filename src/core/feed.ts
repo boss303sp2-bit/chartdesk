@@ -82,7 +82,7 @@ export class SimFeed implements Feed {
 export class SchwabFeed implements Feed {
   kind = 'schwab' as const; S: Record<string, Sym> = {}; status = 'Connecting to helper…';
   private ws: WebSocket | null = null; private want = new Set<string>(); private closed = false;
-  constructor(public url: string, private onChange: (fit?: boolean) => void) { this.connect(); }
+  constructor(public url: string, private onChange: (fit?: boolean, sym?: string) => void) { this.connect(); }
   private connect() {
     if (this.closed) return;
     try { this.ws = new WebSocket(this.url.replace(/^http/, 'ws') + '/stream'); } catch { this.retry(); return; }
@@ -112,22 +112,34 @@ export class SchwabFeed implements Feed {
   ensure(sym: string): Sym {
     if (this.S[sym]) return this.S[sym];
     const s: Sym = { sym, name: INFO[sym]?.[0] || sym, m1: [], px: 0, prev: 0, last: 0, ready: false };
-    this.S[sym] = s; this.want.add(sym); this.sub([sym]);
-    fetch(`${this.url}/history?symbol=${encodeURIComponent(sym)}&days=10`).then((r) => r.json()).then((j) => {
-      s.m1 = cleanBars((j.bars || []).map((b: any) => ({ time: toChartTime(b.t), open: b.o, high: b.h, low: b.l, close: b.c, volume: b.v })));
-      const l = s.m1[s.m1.length - 1]; if (l) { s.px = s.px || l.close; s.last = s.px; }
-      s.prev = j.prevClose || s.prev || (s.m1[0]?.open ?? 0); if (j.name) s.name = j.name;
-      s.ready = true; this.onChange();
-    }).catch(() => { this.status = 'Helper offline'; this.onChange(); });
+    this.S[sym] = s; this.want.add(sym); this.sub([sym]); this.load(sym, 0);
     return s;
   }
+  // Minute history. If the helper isn't ready yet (still starting or logging in to Schwab) it keeps retrying,
+  // so the chart fills in by itself as soon as Schwab answers.
+  private load(sym: string, tries: number) {
+    const s = this.S[sym]; if (!s || this.closed) return;
+    const again = () => { if (this.S[sym] === s) setTimeout(() => this.load(sym, tries + 1), Math.min(15000, 2000 + tries * 1000)); };
+    fetch(`${this.url}/history?symbol=${encodeURIComponent(sym)}&days=10`).then((r) => r.json()).then((j) => {
+      if (j.error || !(j.bars || []).length) return again();
+      const hist = cleanBars(j.bars.map((b: any) => ({ time: toChartTime(b.t), open: b.o, high: b.h, low: b.l, close: b.c, volume: b.v })));
+      const lastT = hist.length ? hist[hist.length - 1].time : 0;
+      s.m1 = hist.concat(s.m1.filter((b) => b.time > lastT)); // keep bars the live stream built meanwhile
+      const l = s.m1[s.m1.length - 1]; if (l) { s.px = s.px || l.close; s.last = s.px; }
+      s.prev = j.prevClose || s.prev || (s.m1[0]?.open ?? 0); if (j.name) s.name = j.name;
+      s.ready = true; this.onChange(true, sym);
+    }).catch(() => { this.status = 'Helper offline, retrying…'; this.onChange(false, sym); again(); });
+  }
+  // after the Schwab login finishes: reload whatever is still empty
+  refreshEmpty() { for (const [sym, s] of Object.entries(this.S)) if (!s.m1.length || !s.ready) this.load(sym, 0); }
   // Longer history for higher timeframes: 30-minute bars for months, daily bars for years. Loaded once, on demand.
   deep(sym: string, freq: '30m' | 'day') {
     const s = this.ensure(sym); s.deep = s.deep || {}; if (s.deep[freq]) return; s.deep[freq] = true;
     fetch(`${this.url}/history?symbol=${encodeURIComponent(sym)}&freq=${freq}&days=${freq === 'day' ? 0 : 270}`).then((r) => r.json()).then((j) => {
       const bars: Bar[] = (j.bars || []).filter((b: any) => b.o > 0 && b.c > 0).map((b: any) => ({ time: freq === 'day' ? Math.round(toChartTime(b.t) / 86400) * 86400 : toChartTime(b.t), open: b.o, high: b.h, low: b.l, close: b.c, volume: b.v }));
-      if (freq === 'day') s.d1 = bars; else s.m30 = bars; this.onChange(true);
-    }).catch(() => { s.deep![freq] = false; });
+      if (!bars.length) { setTimeout(() => { s.deep![freq] = false; }, 15000); return; } // try again later
+      if (freq === 'day') s.d1 = bars; else s.m30 = bars; this.onChange(true, sym);
+    }).catch(() => { setTimeout(() => { s.deep![freq] = false; }, 15000); });
   }
   step() { for (const s of Object.values(this.S)) s.last = s.px; }
   close() { this.closed = true; this.ws?.close(); }
