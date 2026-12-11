@@ -8,6 +8,7 @@ import { f2, money, save } from '../core/util';
 import { TD } from '../chart/drawings';
 import { Ic } from './Icons';
 import { ActiveTrader, PosList, setAt } from './ActiveTrader';
+import { ScriptEditor } from './ScriptEditor';
 
 export const openTicket = (k: number, cp: 'C' | 'P', ex: number, side: 'b' | 's', lim: string, qty = 1) => { setAt({ k, cp, ex }); app.ui.ticket = { k, cp, ex, side, lim, qty }; bump(); };
 export function switchSym(sym: string) { app.feed.ensure(sym); app.engine?.setSymbol(sym); if (innerWidth < 900) app.ui.view = 'chart'; bump(); }
@@ -55,7 +56,7 @@ export function RightStrip() {
 }
 
 // ---------------- bottom panel ----------------
-const BTABS: [string, string][] = [['pos', 'Positions'], ['orders', 'Orders'], ['chain', 'SPY options'], ['graph', 'Risk graph'], ['jr', 'Journal'], ['log', 'Alert log']];
+const BTABS: [string, string][] = [['pos', 'Positions'], ['orders', 'Orders'], ['chain', 'SPY options'], ['graph', 'Risk graph'], ['jr', 'Journal'], ['log', 'Alert log'], ['ed', 'Script editor']];
 function riskTxt(p: Position) {
   const r = p.r; if (!r) return <>No stop or target</>; const nm = UNM[r.m];
   return <>{r.sl != null && <span className="sl">{r.tr > 0 ? 'Trail' : 'SL'} {nm} {cmp(p, 'sl')} {f2(r.sl)} → <b>{money(plAt(p, r.sl))}</b></span>}
@@ -173,7 +174,7 @@ export function BottomPanel() {
     <div className="bptabs">{BTABS.map(([k, l]) => <button key={k} className="bpt" aria-selected={t === k} onClick={() => { if (t === k && sz !== 'min' && innerWidth >= 900) return setSz('min'); if (sz === 'min') setSz('normal'); ui.bpTab = k as any; persistUi(); bump(); }}>{l}</button>)}
       <span className="sp" /><button className="ib sm desk" aria-label={sz === 'min' ? 'Open panel' : 'Minimize panel'} onClick={() => setSz(sz === 'min' ? 'normal' : 'min')}><Ic n={sz === 'min' ? 'up' : 'down'} s={18} /></button>
       <button className="ib sm desk" aria-label={sz === 'max' ? 'Restore panel' : 'Maximize panel'} onClick={() => setSz(sz === 'max' ? 'normal' : 'max')}><Ic n={sz === 'max' ? 'restore' : 'max'} s={18} /></button></div>
-    {sz !== 'min' && <div className="bpb">{t === 'pos' ? <Positions /> : t === 'orders' ? <Orders /> : t === 'chain' ? <Chain /> : t === 'graph' ? <RiskGraph /> : t === 'jr' ? <Journal /> : <AlertLog />}</div>}
+    {sz !== 'min' && <div className="bpb">{t === 'pos' ? <Positions /> : t === 'orders' ? <Orders /> : t === 'chain' ? <Chain /> : t === 'graph' ? <RiskGraph /> : t === 'jr' ? <Journal /> : t === 'ed' ? <ScriptEditor /> : <AlertLog />}</div>}
   </div>;
 }
 

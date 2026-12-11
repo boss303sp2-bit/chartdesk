@@ -9,6 +9,7 @@ import { IND, IndInst, shortName } from '../core/indicators';
 import { levelFor, quote } from '../core/options';
 import { bidOf, plAt, Position, T, UNM, valid } from '../core/trading';
 import { esc, f2, hexA, kfmt, load, money, rgba, save, uid } from '../core/util';
+import { S as SCR, run as runScript, ScriptInst, docOf, saveOn as saveScripts } from '../core/script';
 import { build, Ctx, Drawing, drawProfile, handles, hit, hintFor, paint, Pt, seg, tag, TD, TXT } from './drawings';
 
 const COLORS = ['#2962ff', '#ff9800', '#089981', '#f23645', '#9c27b0', '#878b94'];
@@ -102,7 +103,7 @@ export class ChartEngine {
     this.mainS!.setData(this.bars.map(this.mainPt));
     for (const i of app.inds) this.renderInst(i, true);
     for (const c of this.cmps) c.s.setData(this.cmpData(c));
-    this.renderAvwaps(); this.legend();
+    this.renderAvwaps(); this.renderScripts(true); this.legend();
     if (fit) { const n = this.bars.length; this.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - Math.round(this.el.chart.clientWidth / (app.tf >= 1440 ? 8 : app.tf >= 30 ? 10 : 14))), to: n + 5 } as any); }
     // TradingView layout: candles use almost the full height and volume sits in the bottom ~15%, overlapping slightly
     this.chart.priceScale('right').applyOptions({ scaleMargins: { top: 0.06, bottom: app.inds.some((i) => i.id === 'vol' && !i.hide) ? 0.1 : 0.06 } });
@@ -121,7 +122,7 @@ export class ChartEngine {
     for (const i of app.inds) this.renderInst(i, false);
     for (const d of this.draws) if (d.type === 'avwap') { const s = this.avS.get(d.id); if (s) { const v = this.avwapData(d); s.update(v[v.length - 1]); } }
     for (const c of this.cmps) { const a = agg(this.src(c.sym), app.tf), l = a[a.length - 1]; if (l) { c.m.set(l.time, l.close); c.s.update({ time: l.time, value: l.close } as any); } }
-    this.markers(); this.legend();
+    this.renderScripts(false); this.markers(); this.legend();
   }
 
   // ---------- indicators ----------
@@ -224,6 +225,7 @@ export class ChartEngine {
     };
     const fl = this.fillsAt.get(b.time); if (fl) h += `<div class="lrow fills">${fl.map((x) => `<span class="${x.startsWith('B') ? 'fb' : 'fs'}">${esc(x)}</span>`).join('')}</div>`;
     for (const inst of app.inds) if (IND[inst.id].ov) h += row(inst);
+    for (const si of SCR.on) { const d = docOf(si); h += `<div class="lrow${si.hide ? ' off' : ''}"><span class="nm">${esc(d?.name || 'Script')}</span><span class="v">${si.err ? `<span class="serr" title="${esc(si.err)}">⚠ ${esc(si.err.slice(0, 60))}</span>` : ''}</span><span class="lb">${btn(si.u, 'shide', ICON_EYE, 'Hide')}${btn(si.u, 'sset', ICON_GEAR, 'Settings')}${btn(si.u, 'sdel', ICON_X, 'Remove')}</span></div>`; }
     for (const c2 of this.cmps) { const v = c2.m.get(b.time); h += `<div class="lrow"><span class="nm" style="color:${c2.color}">${esc(c2.sym)}</span><span class="v num">${v != null ? f2(v) : ''}</span><span class="lb">${btn(c2.sym, 'cmpdel', ICON_X, 'Remove')}</span></div>`; }
     this.el.legend.innerHTML = h; for (const pn of this.panes) pn.leg.innerHTML = row(pn.inst);
     this.legendSubs.forEach((f) => f());
@@ -261,7 +263,7 @@ export class ChartEngine {
     e.preventDefault(); if (this.tool !== 'cursor') { this.setTool('cursor'); return; }
     // legend rows let clicks through to the chart, so find the row by position
     const leg = [...this.el.legend.querySelectorAll('.lrow')].find((r) => { const b = r.getBoundingClientRect(), nm = r.querySelector('.nm')?.getBoundingClientRect(); return e.clientY >= b.top && e.clientY <= b.bottom && e.clientX >= b.left && e.clientX <= Math.max(b.left + 60, nm ? nm.right + 80 : 0); }), u = leg?.querySelector('[data-u]')?.getAttribute('data-u');
-    if (leg && u) { const inst = app.inds.find((i) => i.u === u); if (inst) return this.onContext?.({ kind: 'ind', inst }, e.clientX, e.clientY); }
+    if (leg && u) { const inst = app.inds.find((i) => i.u === u); if (inst) return this.onContext?.({ kind: 'ind', inst }, e.clientX, e.clientY); const si = SCR.on.find((i) => i.u === u); if (si) return this.onContext?.({ kind: 'script', inst: si } as any, e.clientX, e.clientY); }
     const [x, y] = this.loc(e as any), g = this.g(), W = this.el.ov.clientWidth, H = this.el.ov.clientHeight;
     const d = this.hideD ? null : hit(g, this.draws, x, y, 7, W, H, (xx) => this.chart.timeScale().coordinateToLogical(xx) as any);
     if (d) { this.setSel(d); return this.onContext?.({ kind: 'draw', d }, e.clientX, e.clientY); }
@@ -372,6 +374,7 @@ export class ChartEngine {
     const r = ts.getVisibleLogicalRange();
     if (app.CS.sbreaks && r) { ctx.strokeStyle = hexA(this.PAL.mute, 0.5); ctx.lineWidth = 1; ctx.setLineDash([4, 4]); for (let i = Math.max(1, Math.floor(r.from)); i <= Math.min(this.bars.length - 1, Math.ceil(r.to)); i++) if (sid(this.bars[i].time) !== sid(this.bars[i - 1].time)) { const x = this.X(this.bars[i].time); if (x !== null) seg(ctx, x, 0, x, ph); } ctx.setLineDash([]); }
     for (const inst of app.inds) if (inst.id === 'vpvr' && !inst.hide && r) { const a = Math.max(0, Math.floor(r.from)), b = Math.min(this.bars.length - 1, Math.ceil(r.to)); drawProfile(g, this.bars.slice(a, b + 1), pw, (pw * inst.p.width) / 100, true, inst.p.rows, inst.p.va); }
+    this.paintScripts(ctx, pw, ph);
     if (!this.hideD) for (const d of this.draws) if (!d.hide) paint(g, d, d === this.sel, pw, ph);
     for (const L of this.riskLines()) {
       const y = this.Y(L.v); if (y === null) continue; const c = L.k === 'sl' ? app.CS.slC : app.CS.tpC, act = this.rdrag && this.rdrag.L.p === L.p && this.rdrag.L.k === L.k;
@@ -391,6 +394,7 @@ export class ChartEngine {
       const x = this.X(this.hover.t), y = this.Y(this.hover.p); if (x !== null && y !== null) { ctx.fillStyle = '#2962ff'; ctx.beginPath(); ctx.arc(x, y, 3.5, 0, 7); ctx.fill(); }
     }
     ctx.restore();
+    this.paintScriptAxis(ctx, pw);
     if (app.CS.countdown && !this.rp.on && this.bars.length) {
       const b = this.bars[this.bars.length - 1], y = this.Y(b.close), left = app.tf * 60 - (Date.now() / 1000 + tz - b.time);
       if (y !== null && left > 0) { const s = Math.floor(left), p2 = (n: number) => String(n).padStart(2, '0'); tag(ctx, s >= 3600 ? `${Math.floor(s / 3600)}:${p2(Math.floor((s % 3600) / 60))}:${p2(s % 60)}` : `${p2(Math.floor(s / 60))}:${p2(s % 60)}`, pw + 4, y + 19, b.close >= b.open ? app.CS.up : app.CS.dn); }
@@ -409,6 +413,79 @@ export class ChartEngine {
   rpPause() { app.ui.replay.play = false; clearInterval(this.rp.timer); bump(); }
   rpPlay() { app.ui.replay.play = true; clearInterval(this.rp.timer); this.rp.timer = setInterval(() => this.rpStep(), 1000 / app.ui.replay.speed); bump(); }
   exitReplay() { this.rpPause(); this.rp.on = false; this.rp.pick = false; Object.assign(app.ui.replay, { on: false, pick: false, info: '' }); app.ui.hint = hintFor(this.tool); this.reload(); bump(); }
+
+  // ---------- scripts (ChartDesk Script indicators) ----------
+  renderScripts(force: boolean) {
+    const now = Date.now();
+    for (const inst of SCR.on) {
+      if (inst.hide) { this.dropScriptSeries(inst); continue; }
+      const key = app.cur + '|' + app.tf + '|' + this.bars.length + '|' + (docOf(inst)?.src ?? '');
+      if (!force && inst._key === key && now - (inst._ran || 0) < 1000) continue;
+      inst._key = key;
+      runScript(inst, this.bars, app.cur, app.tf);
+      this.syncScriptSeries(inst, true);
+    }
+  }
+  private syncScriptSeries(inst: ScriptInst, full: boolean) {
+    const plots = inst.out?.plots || [], have = inst._s || (inst._s = {}), seen = new Set<string>();
+    for (const p of plots) {
+      seen.add(p.name); let s = have[p.name];
+      const opt: any = { color: p.color || this.PAL.ink, lineWidth: Math.max(1, Math.min(4, p.width)), priceLineVisible: false, lastValueVisible: true, crosshairMarkerVisible: false, lineStyle: p.style === 'dashed' ? 2 : p.style === 'dotted' ? 1 : 0, lineType: p.style === 'step' ? 1 : 0, title: '' };
+      if (p.pane) { opt.priceScaleId = 'scr-' + inst.u; }
+      if (!s) { s = have[p.name] = (this.chart as any).addLineSeries(opt); if (p.pane) this.chart.priceScale('scr-' + inst.u).applyOptions({ scaleMargins: { top: 0.75, bottom: 0.02 } }); }
+      else s.applyOptions(opt);
+      s.setData(this.bars.map((b, i) => (p.values[i] == null ? { time: b.time } : { time: b.time, value: p.values[i] })) as any);
+    }
+    for (const k of Object.keys(have)) if (!seen.has(k)) { try { this.chart.removeSeries(have[k]); } catch { /* */ } delete have[k]; }
+  }
+  private dropScriptSeries(inst: ScriptInst) { for (const s of Object.values(inst._s || {})) try { this.chart.removeSeries(s as any); } catch { /* */ } inst._s = {}; }
+  removeScript(inst: ScriptInst) { this.dropScriptSeries(inst); SCR.on = SCR.on.filter((x) => x !== inst); saveScripts(); this.legend(); bump(); }
+  toggleScript(inst: ScriptInst) { inst.hide = !inst.hide; saveScripts(); this.renderScripts(true); this.legend(); bump(); }
+  private paintScripts(ctx: CanvasRenderingContext2D, pw: number, ph: number) {
+    const ink = app.CS.textC || this.PAL.ink, col = (c: string) => (!c || c === 'auto' ? ink : c), dash = (s: string) => (s === 'dashed' ? [6, 4] : s === 'dotted' ? [2, 3] : []);
+    for (const inst of SCR.on) {
+      if (inst.hide || !inst.out) continue;
+      for (const o of inst.out.objs) {
+        if (o.hidden) continue;
+        if (o.kind === 'line') {
+          let x1 = this.X(o.x1), x2 = this.X(o.x2); const y1 = this.Y(o.y1), y2 = this.Y(o.y2); if (x1 == null || x2 == null || y1 == null || y2 == null || !o.width) continue;
+          ctx.strokeStyle = col(o.color); ctx.lineWidth = o.width; ctx.setLineDash(dash(o.style));
+          if (x1 === x2 && o.extend === 'both') { seg(ctx, x1, 0, x1, ph); continue; }
+          let a = [x1, y1], b = [x2, y2];
+          if (o.extend !== 'none' && x1 !== x2) { const k = (y2 - y1) / (x2 - x1); if (o.extend === 'right' || o.extend === 'both') b = [pw, y1 + k * (pw - x1)]; if (o.extend === 'left' || o.extend === 'both') a = [0, y1 - k * x1]; }
+          seg(ctx, a[0], a[1], b[0], b[1]);
+        } else if (o.kind === 'hline') {
+          const y = this.Y(o.y); if (y == null || !o.width) continue; ctx.strokeStyle = col(o.color); ctx.lineWidth = o.width; ctx.setLineDash(dash(o.style)); seg(ctx, 0, y, pw, y);
+        } else if (o.kind === 'box') {
+          let x1 = this.X(o.x1), x2 = this.X(o.x2); const y1 = this.Y(o.top), y2 = this.Y(o.bottom); if (x1 == null || x2 == null || y1 == null || y2 == null) continue;
+          if (o.extend === 'both' || o.extend === 'left') x1 = 0; if (o.extend === 'both' || o.extend === 'right') x2 = pw;
+          const x = Math.min(x1, x2), w = Math.abs(x2 - x1), y = Math.min(y1, y2), h = Math.max(1, Math.abs(y2 - y1));
+          if (o.fill !== 'none') { ctx.fillStyle = col(o.fill); ctx.fillRect(x, y, w, h); }
+          if (o.border !== 'none' && o.borderWidth > 0) { ctx.setLineDash([]); ctx.strokeStyle = col(o.border); ctx.lineWidth = o.borderWidth; ctx.strokeRect(Math.round(x) + 0.5, Math.round(y) + 0.5, Math.round(w), Math.round(h)); }
+        } else if (o.kind === 'label') {
+          const x = this.X(o.x), y = this.Y(o.y); if (x == null || y == null || !o.text) continue;
+          ctx.font = `${o.size}px -apple-system,Roboto,sans-serif`; const w = ctx.measureText(o.text).width, hgt = o.size + 4, pad = 4;
+          let lx = x - w / 2, ly = y; if (o.style === 'up') ly = y + hgt / 2 + 3; else if (o.style === 'down') ly = y - hgt / 2 - 3; else if (o.style === 'right') lx = x - w - 6; else if (o.style === 'left') lx = x + 6;
+          if (o.bg) { ctx.fillStyle = o.bg; ctx.fillRect(lx - pad, ly - hgt / 2, w + pad * 2, hgt); }
+          ctx.fillStyle = col(o.color); ctx.textBaseline = 'middle'; ctx.fillText(o.text, lx, ly); ctx.textBaseline = 'alphabetic';
+        }
+      }
+      ctx.setLineDash([]);
+      const tb = inst.out.table;
+      if (tb && tb.rows.length) {
+        ctx.font = '11px -apple-system,Roboto,sans-serif'; const rh = 18, cw = Math.max(...tb.rows.flat().map((t) => ctx.measureText(String(t)).width)) + 14, cols = Math.max(...tb.rows.map((r) => r.length)), W = cw * cols, H = rh * tb.rows.length;
+        const P = tb.pos, x = P.endsWith('left') ? 10 : P.endsWith('center') ? (pw - W) / 2 : pw - W - 10, y = P.startsWith('top') ? 10 : P.startsWith('bottom') ? ph - H - 10 : (ph - H) / 2;
+        if (tb.bg) { ctx.fillStyle = col(tb.bg); ctx.fillRect(x, y, W, H); }
+        tb.rows.forEach((r, i) => r.forEach((t, j) => { ctx.fillStyle = col(tb.colors?.[i]?.[j] || tb.color); ctx.textBaseline = 'middle'; ctx.fillText(String(t), x + j * cw + 7, y + i * rh + rh / 2); }));
+        ctx.textBaseline = 'alphabetic';
+        if (tb.border !== 'none') { ctx.strokeStyle = col(tb.border); ctx.lineWidth = 1; ctx.strokeRect(Math.round(x) + 0.5, Math.round(y) + 0.5, Math.round(W), Math.round(H)); for (let i = 1; i < tb.rows.length; i++) seg(ctx, x, Math.round(y + i * rh) + 0.5, x + W, Math.round(y + i * rh) + 0.5); }
+      }
+    }
+  }
+  private paintScriptAxis(ctx: CanvasRenderingContext2D, pw: number) {
+    const ink = app.CS.textC || this.PAL.ink;
+    for (const inst of SCR.on) { if (inst.hide || !inst.out) continue; for (const o of inst.out.objs) if (o.kind === 'hline' && !o.hidden && o.axis) { const y = this.Y(o.y); if (y != null) tag(ctx, f2(o.y), pw + 4, y, (o.color && o.color !== 'auto' ? o.color : ink).replace(/rgba\(([^,]+),([^,]+),([^,]+),[^)]+\)/, 'rgb($1,$2,$3)')); } }
+  }
 
   // ---------- execution markers: your buys and sells on the candles, like TradingView ----------
   private mkKey = ''; fillsAt = new Map<number, string[]>();

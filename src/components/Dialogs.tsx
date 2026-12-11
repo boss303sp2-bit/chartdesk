@@ -10,6 +10,7 @@ import { Ic } from './Icons';
 import { ColorBtn } from './ColorPicker';
 import { switchSym } from './Panels';
 import { EXT, FILL, TD, TXT } from '../chart/drawings';
+import { ScriptSettings } from './ScriptEditor';
 
 const close = () => { app.ui.modal = null; bump(); };
 function Shell({ title, children, foot, onSubmit, wide }: { title: ReactNode; children: ReactNode; foot?: ReactNode; onSubmit?: () => void; wide?: boolean }) {
@@ -239,8 +240,8 @@ function ImageDlg({ id }: { id: string }) {
   const t = T.journal.find((x) => x.id === id); if (!t) return null;
   return <Shell wide title={`${t.name} ×${t.q} · ${money(t.pl)} · ${t.why}`}><img src={t.img!} alt="Chart snapshot at close" className="big" /></Shell>;
 }
-function Confirm({ text, ok }: { text: string; ok: () => void }) {
-  return <Shell title="Confirm order" onSubmit={() => { close(); ok(); }} foot={<Foot ok="Send order" />}><p className="pad">{text}</p></Shell>;
+function Confirm({ text, ok, title, okText }: { text: string; ok: () => void; title?: string; okText?: string }) {
+  return <Shell title={title || 'Confirm order'} onSubmit={() => { close(); ok(); }} foot={<Foot ok={okText || 'Send order'} />}><p className="pad">{text}</p></Shell>;
 }
 
 export function Dialogs() {
@@ -256,7 +257,8 @@ export function Dialogs() {
     case 'risk': return <RiskSettings />;
     case 'position': return <PositionDlg id={m.id} />;
     case 'image': return <ImageDlg id={m.id} />;
-    case 'confirm': return <Confirm text={m.text} ok={m.ok} />;
+    case 'confirm': return <Confirm text={m.text} ok={m.ok} title={m.title} okText={m.okText} />;
+    case 'script': return <ScriptSettings u={m.u} close={close} ColorBtn={ColorBtn} />;
   }
   return null;
 }

@@ -52,7 +52,7 @@ export const app = {
   CS: (() => { const c = { ...CSDEF, ...load('cs', {}) }; if (c.bs === 7) c.bs = 11; return c; })() as ChartSettings,
   ui: {
     panel: load('panel', 'wl') as 'wl' | 'alerts' | 'tree' | 'at', panelOpen: load('panelOpen', true),
-    bpTab: load('bpTab', 'pos') as 'pos' | 'chain' | 'graph' | 'jr' | 'log', bpSize: load('bpSize', 'normal') as 'min' | 'normal' | 'max', bpH: Math.min(load('bpH', 220), Math.round(innerHeight * 0.3)),
+    bpTab: load('bpTab', 'pos') as 'pos' | 'chain' | 'graph' | 'jr' | 'log' | 'orders' | 'ed', edId: load('edId', '') as string, bpSize: load('bpSize', 'normal') as 'min' | 'normal' | 'max', bpH: Math.min(load('bpH', 220), Math.round(innerHeight * 0.3)),
     view: 'chart' as string, focus: false, penOpen: false, modal: null as Modal, ex: 0,
     ticket: null as null | { k: number; cp: 'C' | 'P'; ex: number; side: 'b' | 's'; lim: string; qty: number },
     toasts: [] as Toast[], hint: '', replay: { pick: false, on: false, play: false, speed: 1, info: '' },

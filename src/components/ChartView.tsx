@@ -11,6 +11,7 @@ import { Ic } from './Icons';
 import { FavBar } from './LeftToolbar';
 import { closeMenu, openMenuAt } from './Menu';
 import { IND } from '../core/indicators';
+import { S as SCR, docOf } from '../core/script';
 import { setTf } from './TopBar';
 
 export function ChartView() {
@@ -29,6 +30,7 @@ export function ChartView() {
   const onLegend = (ev: React.MouseEvent) => {
     const b = (ev.target as HTMLElement).closest('.lb [data-a]') as HTMLElement | null; if (!b) return; const e = app.engine, a = b.dataset.a!, u = b.dataset.u!;
     if (a === 'cmpdel') return e.removeCmp(u);
+    if (a[0] === 's' && a !== 'set') { const si = SCR.on.find((x) => x.u === u); if (!si) return; if (a === 'shide') e.toggleScript(si); if (a === 'sdel') e.removeScript(si); if (a === 'sset') { app.ui.modal = { type: 'script', u }; bump(); } return; }
     const inst = app.inds.find((x) => x.u === u); if (!inst) return;
     if (a === 'hide') e.toggleInd(inst); if (a === 'del') e.removeInd(inst); if (a === 'set') { app.ui.modal = { type: 'settings', inst }; bump(); }
   };
@@ -112,6 +114,17 @@ function chartMenu(t: any, x: number, y: number) {
       ...(pl ? [it('Add alert on this line', () => { const p = d.pts[0].p; app.ui.modal = { type: 'alert', price: p, op: p > (app.feed.S[app.cur]?.px || 0) ? 'above' : 'below', msg: 'Line at ' + f2(p) }; bump(); }, 'alarm')] : []),
       sep('b'),
       it('Remove', () => e.delSel(), 'trash', true),
+    ]);
+  }
+  if (t.kind === 'script') {
+    const si = t.inst;
+    return openMenuAt(x, y, () => [
+      <div key="h" className="mhd">{docOf(si)?.name || 'Script'}</div>,
+      it('Settings…', () => { app.ui.modal = { type: 'script', u: si.u }; bump(); }, 'gear'),
+      it('Edit source', () => { app.ui.bpTab = 'ed' as any; app.ui.edId = si.sid; if (app.ui.bpSize === 'min') app.ui.bpSize = 'normal'; bump(); }, 'fx'),
+      it(si.hide ? 'Show' : 'Hide', () => e.toggleScript(si), 'eye'),
+      sep('a'),
+      it('Remove', () => e.removeScript(si), 'trash', true),
     ]);
   }
   if (t.kind === 'ind') {
