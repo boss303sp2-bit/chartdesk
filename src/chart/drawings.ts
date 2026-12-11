@@ -121,7 +121,12 @@ export function build(g: Ctx, d: Drawing, W: number, H: number) {
       F([[a[0], a[1]], [b[0], a[1]], [b[0], b[1]], [a[0], b[1]]], hexA(c, 0.13)); S(a[0], my, b[0], my, c); S(b[0], my, b[0] - 8 * an, my - 5, c); S(b[0], my, b[0] - 8 * an, my + 5, c);
       Tg(`${dl} bars · ${m >= 1440 ? Math.floor(m / 1440) + 'd ' : ''}${m % 1440 >= 60 ? Math.floor((m % 1440) / 60) + 'h ' : ''}${m % 60}m`, Math.min(a[0], b[0]), Math.max(a[1], b[1]) + 14, c); break;
     }
-    case 'avwap': o.e.push([a[0], a[1], 4, 4, c]); Tg('AVWAP', a[0] + 8, a[1] + 14, c); break;
+    case 'avwap': {
+      // just the line, like TradingView (the anchor handle shows when it's selected)
+      let px: number | null = null, py: number | null = null;
+      for (const v of d._v || []) { const x = g.X(v.time), y = g.Y(v.value); if (x != null && y != null && px != null && py != null && x >= -50 && px <= W + 50) S(px, py, x, y, c); px = x; py = y; }
+      break;
+    }
     case 'vp': {
       const l0 = Math.max(0, Math.round(g.t2l(Math.min(d.pts[0].t, d.pts[1].t)))), l1 = Math.min(g.bars.length - 1, Math.round(g.t2l(Math.max(d.pts[0].t, d.pts[1].t))));
       const xa = Math.min(a[0], b[0]), xb = Math.max(a[0], b[0]); o.prof = [g.bars.slice(l0, l1 + 1), xa, (xb - xa) * 0.7, false];

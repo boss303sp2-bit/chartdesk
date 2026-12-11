@@ -2,29 +2,32 @@ import { useEffect, useRef, useState } from 'react';
 import { app, bump, toast, useApp } from '../core/app';
 import { parseTf, tz } from '../core/bars';
 import { expShort, exps, quote } from '../core/options';
-import { flatten, scalp, scalpStrike, sellLast, T, undPx } from '../core/trading';
+import { atBuy, flatten, scalp, scalpStrike, sellLast, T, undPx } from '../core/trading';
 import { f2, save } from '../core/util';
 import { ChartEngine } from '../chart/engine';
 import { ColorBtn } from './ColorPicker';
 import { EXT, FILL, PRICEL, TXT } from '../chart/drawings';
 import { Ic } from './Icons';
 import { FavBar } from './LeftToolbar';
+import { activate, CH, cxFor, register, unregister, withCx } from '../core/charts';
 import { closeMenu, openMenuAt } from './Menu';
 import { IND } from '../core/indicators';
 import { S as SCR, docOf } from '../core/script';
 import { setTf } from './TopBar';
 
-export function ChartView() {
-  useApp();
+export function ChartView({ idx = 0 }: { idx?: number }) {
+  useApp(); const eng = useRef<any>(null);
   const wrap = useRef<HTMLDivElement>(null), chart = useRef<HTMLDivElement>(null), ov = useRef<HTMLCanvasElement>(null), panes = useRef<HTMLDivElement>(null), legend = useRef<HTMLDivElement>(null), col = useRef<HTMLDivElement>(null);
   const [tfq, setTfq] = useState<string | null>(null);
   useEffect(() => {
-    const e = new ChartEngine({ chart: chart.current!, ov: ov.current!, wrap: wrap.current!, panes: panes.current!, legend: legend.current!, col: col.current! });
-    app.engine = e; e.onContext = chartMenu; e.makeMain(); e.reload(true); e.applyWm(); e.setScale(app.ui.sc.mode, app.ui.sc.auto); bump();
+    const cx = cxFor(idx);
+    const e = withCx(CH.cur ? cx : undefined, () => new ChartEngine({ chart: chart.current!, ov: ov.current!, wrap: wrap.current!, panes: panes.current!, legend: legend.current!, col: col.current! }));
+    eng.current = e; register(idx, e, cx); if (idx === 0 || !app.engine) app.engine = e;
+    e.onContext = chartMenu; withCx(cx, () => { e.makeMain(); e.reload(true); e.applyWm(); e.setScale(app.ui.sc.mode, app.ui.sc.auto); }); bump();
     const theme = () => e.applySettings(); const mq = matchMedia('(prefers-color-scheme: dark)'); mq.addEventListener('change', theme);
     const mo = new MutationObserver(theme); mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-    (window as any).__openTfq = (k: string) => setTfq(k);
-    return () => { mq.removeEventListener('change', theme); mo.disconnect(); e.destroy(); app.engine = null; };
+    e.openTfq = (k: string) => setTfq(k); if (idx === 0) (window as any).__openTfq = (k: string) => app.engine?.openTfq?.(k);
+    return () => { mq.removeEventListener('change', theme); mo.disconnect(); e.destroy(); unregister(idx); if (app.engine === e) app.engine = CH.list.find(Boolean)?.e ?? null; bump(); };
   }, []);
   // legend buttons (indicator hide/settings/remove, compare remove) are plain HTML written by the engine
   const onLegend = (ev: React.MouseEvent) => {
@@ -34,17 +37,18 @@ export function ChartView() {
     const inst = app.inds.find((x) => x.u === u); if (!inst) return;
     if (a === 'hide') e.toggleInd(inst); if (a === 'del') e.removeInd(inst); if (a === 'set') { app.ui.modal = { type: 'settings', inst }; bump(); }
   };
-  const e = app.engine, sel = e?.sel, ui = app.ui, k = Math.round(undPx('spy'));
-  return <section className="chartcol" ref={col} onClick={onLegend}>
+  const act = !!eng.current && eng.current === app.engine, multi = CH.list.filter(Boolean).length > 1;
+  const e = act ? app.engine : null, sel = e?.sel, ui = app.ui, k = Math.round(undPx('spy'));
+  return <section className={'chartcol' + (multi && act ? ' active' : '')} ref={col} onClick={onLegend} onPointerDownCapture={() => { if (eng.current && !act) activate(eng.current); }}>
     <div className="mainwrap" ref={wrap}>
       <div className="chart" ref={chart} />
       <canvas className="ov" ref={ov} />
       <div className="legend" ref={legend} />
-      <FavBar />
-      {app.feed.kind === 'schwab' && T.stream?.auth && T.stream.auth !== 'ok' && <SchwabBanner />}
-      {app.feed.kind === 'schwab' && !(T.stream?.auth && T.stream.auth !== 'ok') && /offline|Connecting/i.test(app.feed.status) && <div className="banner">{/Connecting/i.test(app.feed.status) ? 'Connecting to ChartDesk-Helper…' : 'ChartDesk-Helper isn’t responding. Start ChartDesk-Helper.exe (or check its window for an error). The app reconnects on its own.'}</div>}
+      {act && <FavBar />}
+      {idx === 0 && app.feed.kind === 'schwab' && T.stream?.auth && T.stream.auth !== 'ok' && <SchwabBanner />}
+      {idx === 0 && app.feed.kind === 'schwab' && !(T.stream?.auth && T.stream.auth !== 'ok') && /offline|Connecting/i.test(app.feed.status) && <div className="banner">{/Connecting/i.test(app.feed.status) ? 'Connecting to ChartDesk-Helper…' : 'ChartDesk-Helper isn’t responding. Start ChartDesk-Helper.exe (or check its window for an error). The app reconnects on its own.'}</div>}
       {ui.hint && (e?.tool !== 'cursor' || ui.replay.pick) && <div className="hint">{ui.hint}</div>}
-      <div className="qbar">
+      {act && <div className="qbar">
         <select className="qsel" aria-label="Hotkey expiry" title="Expiry for Call / Put buttons and Shift+C / Shift+P" value={T.sx.ex} onChange={(ev) => { T.sx.ex = +ev.target.value; save('scalp', T.sx); bump(); }}>
           {exps.map((x, i) => <option key={x.iso} value={i}>{expShort(i)}</option>)}</select>
         <select className="qsel" aria-label="Strikes out of the money" title="How far out of the money" value={T.sx.otm} onChange={(ev) => { T.sx.otm = +ev.target.value; save('scalp', T.sx); bump(); }}>
@@ -56,8 +60,8 @@ export function ChartView() {
         <button className="qbuy p" title={`Buy ${T.qq} SPY ${scalpStrike('P')}P ${expShort(T.sx.ex)} at the ask (Shift+P)`} onClick={() => scalp('P')}>{scalpStrike('P')}P <span className="num">{k ? f2(quote(scalpStrike('P'), false, T.sx.ex).ask) : ''}</span></button>
         <button className="qb" title="Sell the latest position at the bid (Shift+S)" onClick={sellLast}>Sell</button>
         <button className="qb" title="Close all positions (Shift+X)" onClick={flatten}>Flat</button>
-      </div>
-      {tfq !== null && <form className="tfq" onSubmit={(ev) => { ev.preventDefault(); const n = parseTf(tfq); setTfq(null); if (n) setTf(n); else toast('Type an interval like 7, 7m, 2h or 1d.'); }}>
+      </div>}
+      {act && tfq !== null && <form className="tfq" onSubmit={(ev) => { ev.preventDefault(); const n = parseTf(tfq); setTfq(null); if (n) setTf(n); else toast('Type an interval like 7, 7m, 2h or 1d.'); }}>
         <span>Interval</span><input autoFocus value={tfq} maxLength={5} aria-label="Type an interval" onChange={(ev) => setTfq(ev.target.value)} onBlur={() => setTfq(null)} onKeyDown={(ev) => ev.key === 'Escape' && setTfq(null)} />
       </form>}
       {sel && e && <div className="float">
@@ -65,7 +69,7 @@ export function ChartView() {
         {FILL.includes(sel.type) && <ColorBtn label="Background colour" value={sel.fillC || ''} fallback={sel.color} onChange={(c) => e.editSel((d) => { d.fillC = c; d.fill = true; })} />}
         {(TXT.includes(sel.type) || ['fib', 'fibext', 'gann', 'xabcd', 'abcd', 'measure', 'daterange'].includes(sel.type)) && <ColorBtn label="Text colour" value={sel.textC || ''} fallback={sel.color} onChange={(c) => e.editSel((d) => (d.textC = c))} />}
         <span className="fsep" />
-        <select className="fsel" aria-label="Line width" value={sel.w || 1.5} onChange={(ev) => e.editSel((d) => (d.w = +ev.target.value))}>{[1, 1.5, 2, 3, 4].map((w) => <option key={w} value={w}>{w}px</option>)}</select>
+        <select className="fsel" aria-label="Line width" value={sel.w || 1.5} onChange={(ev) => e.editSel((d) => (d.w = +ev.target.value))}>{[0.5, 1, 1.5, 2, 3, 4].map((w) => <option key={w} value={w}>{w}px</option>)}</select>
         <select className="fsel" aria-label="Line style" value={sel.dash || 0} onChange={(ev) => e.editSel((d) => (d.dash = +ev.target.value))}><option value={0}>Solid</option><option value={1}>Dashed</option><option value={2}>Dotted</option></select>
         {EXT.includes(sel.type) && <select className="fsel" aria-label="Extend" value={sel.ext || 'none'} onChange={(ev) => e.editSel((d) => (d.ext = ev.target.value))}><option value="none">No extend</option><option value="right">Extend right</option><option value="left">Extend left</option><option value="both">Extend both</option></select>}
         {FILL.includes(sel.type) && <button className="fb" aria-pressed={sel.fill !== false} onClick={() => e.editSel((d) => (d.fill = d.fill === false))}>Fill</button>}
@@ -140,6 +144,7 @@ function chartMenu(t: any, x: number, y: number) {
   }
   const p = t.price as number | null;
   openMenuAt(x, y, () => [
+    ...(p != null && (app.cur === 'SPX' || app.cur === 'SPY') ? (['C', 'P'] as const).map((cp) => { const o = { k: scalpStrike(cp), cp, ex: Math.min(T.sx.ex, exps.length - 1) }, px = e.optAt(o, p); return it(`Buy ${T.qq} ${o.k}${cp} limit @ ${f2(px)} (when ${app.cur} ≈ ${f2(p)})`, () => atBuy(o, T.qq, px), 'plus'); }).concat([sep('o')]) : []),
     ...(p != null ? [it(`Add alert at ${f2(p)}`, () => { app.ui.modal = { type: 'alert', price: Math.round(p * 100) / 100, op: p > (app.feed.S[app.cur]?.px || 0) ? 'above' : 'below' }; bump(); }, 'alarm'), sep('a')] : []),
     it('Indicators…', () => { app.ui.modal = { type: 'indicators' }; bump(); }, 'fx'),
     it('Chart settings…', () => { app.ui.modal = { type: 'chart' }; bump(); }, 'gear'),

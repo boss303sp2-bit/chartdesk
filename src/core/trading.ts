@@ -68,8 +68,8 @@ function send(side: 'BUY_TO_OPEN' | 'SELL_TO_CLOSE', p: { k: number; cp: string;
 // ---- live account: balances, real positions and order statuses straight from Schwab ----
 const pendingRisk: Record<string, { r: Risk | null; tag: string }> = {}, pendingClose: Record<string, number> = {};
 const seenStatus: Record<string, string> = {};
-function parseOcc(s: string) { const m = /^SPY\s+(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/.exec(s || ''); if (!m) return null; return { iso: `20${m[1]}-${m[2]}-${m[3]}`, cp: m[4] as 'C' | 'P', k: +m[5] / 1000 }; }
-function exIndex(iso: string) {
+export function parseOcc(s: string) { const m = /^SPY\s+(\d{2})(\d{2})(\d{2})([CP])(\d{8})$/.exec(s || ''); if (!m) return null; return { iso: `20${m[1]}-${m[2]}-${m[3]}`, cp: m[4] as 'C' | 'P', k: +m[5] / 1000 }; }
+export function exIndex(iso: string) {
   let i = exps.findIndex((e) => e.iso === iso); if (i >= 0) return i;
   const d = new Date(iso + 'T12:00:00'), dte = Math.max(0, Math.round((d.getTime() - Date.now()) / 86400000));
   exps.push({ lbl: `${dte}D · ${d.toLocaleDateString([], { weekday: 'short' })} ${d.getMonth() + 1}/${d.getDate()}`, dte, date: d, iso }); return exps.length - 1;
@@ -235,6 +235,19 @@ export function atSell(c: { k: number; cp: 'C' | 'P'; ex: number }, n: number, p
   const pl = closeQty(p, k, live() ? px : q.bid, 'Manual', mkt);
   toast(live() ? `Sending sell ${k} ${cname(c)} ${mkt ? 'at market' : '@ ' + f2(px)}…` : `Sold ${k} ${cname(c)} @ ${f2(q.bid)} (${money(pl)})`); bump();
 }
+// Working limit orders on SPY options, for the chart: practice orders and your live Schwab orders.
+export interface WorkOrder { id: string; live: boolean; side: 'BUY' | 'SELL'; k: number; cp: 'C' | 'P'; ex: number; n: number; px: number; sym: string }
+export function workingOrders(): WorkOrder[] {
+  if (live()) return T.orders.filter((o) => o.cancelable && o.price != null && /^SPY/.test(o.symbol || '')).map((o) => { const c = parseOcc(o.symbol); if (!c) return null; return { id: String(o.id), live: true, side: /BUY/.test(o.instruction) ? 'BUY' : 'SELL', k: c.k, cp: c.cp, ex: exIndex(c.iso), n: (o.qty || 0) - (o.filled || 0), px: +o.price, sym: o.symbol } as WorkOrder; }).filter(Boolean) as WorkOrder[];
+  return T.pw.map((w) => ({ id: w.id, live: false, side: w.side, k: w.k, cp: w.cp, ex: w.ex, n: w.n, px: w.px, sym: occ(w.k, w.cp, w.ex) }));
+}
+export function moveOrder(o: WorkOrder, px: number) {
+  px = Math.max(0.01, Math.round(px * 100) / 100); if (px === o.px) return;
+  if (!o.live) { const w = T.pw.find((x) => x.id === o.id); if (w) { w.px = px; toast(`Practice order moved: ${o.side === 'BUY' ? 'buy' : 'sell'} ${o.n} ${cname(o)} @ ${f2(px)}`); bump(); } return; }
+  fetch(`${app.CS.helper}/order/${o.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ symbol: o.sym, side: o.side === 'BUY' ? 'BUY_TO_OPEN' : 'SELL_TO_CLOSE', qty: o.n, limit: px }) })
+    .then((r) => r.json()).then((j) => { toast(j.ok ? `Order moved to ${f2(px)}.` : `Schwab didn't move the order: ${j.error || 'unknown error'}`); syncAccount(true); }).catch(() => toast('Could not reach the helper. The order was not moved.'));
+}
+export function cancelWork(o: WorkOrder) { if (o.live) cancelOrder(o.id); else { T.pw = T.pw.filter((w) => w.id !== o.id); toast('Practice order cancelled.'); bump(); } }
 export function atCancel(c: { k: number; cp: 'C' | 'P'; ex: number }) {
   const sym = occ(c.k, c.cp, c.ex);
   if (live()) { const w = T.orders.filter((o) => o.symbol === sym && o.cancelable); w.forEach((o) => cancelOrder(o.id)); if (!w.length) toast('No working orders for this contract.'); return; }

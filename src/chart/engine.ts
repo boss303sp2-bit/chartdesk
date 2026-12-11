@@ -7,8 +7,9 @@ import { agg, Bar, et, heikin, rthOnly, sid, tfLabel, tz } from '../core/bars';
 import { RATIO } from '../core/feed';
 import { IND, IndInst, shortName } from '../core/indicators';
 import { levelFor, quote } from '../core/options';
-import { bidOf, plAt, Position, T, UNM, valid } from '../core/trading';
+import { bidOf, cancelWork, moveOrder, plAt, Position, T, UNM, valid, WorkOrder, workingOrders } from '../core/trading';
 import { esc, f2, hexA, kfmt, load, money, rgba, save, uid } from '../core/util';
+import { CH, withCx } from '../core/charts';
 import { S as SCR, run as runScript, ScriptInst, docOf, saveOn as saveScripts } from '../core/script';
 import { build, Ctx, Drawing, drawProfile, handles, hit, hintFor, paint, Pt, seg, tag, TD, TXT } from './drawings';
 
@@ -98,6 +99,7 @@ export class ChartEngine {
     this.refreshAlertLines(); this.mkKey = '';
   }
   reload(fit = false) {
+    if (!this.mine()) return withCx(this.cx, () => this.reload(fit));
     if (!this.mainS) this.makeMain();
     this.rebuild(); if (!this.bars.length) { this.mainS!.setData([]); this.legend(); return; }
     this.mainS!.setData(this.bars.map(this.mainPt));
@@ -111,16 +113,17 @@ export class ChartEngine {
   }
   setSymbol(sym: string) {
     if (this.rp.on || this.rp.pick) this.exitReplay();
-    app.cur = sym; save('cur', sym); this.draws = load('draw.' + sym, []); this.undoStack = []; this.setSel(null); this.setTool('cursor');
+    app.cur = sym; save('cur' + ((app as any).sfx || ''), sym); this.draws = load('draw.' + sym, []); this.undoStack = []; this.setSel(null); this.setTool('cursor');
     this.makeMain(); this.reload(true); this.applyWm(); bump();
   }
   tick() {
+    if (!this.mine()) return withCx(this.cx, () => this.tick());
     if (this.rp.on) return;
     const prev = this.full.length; this.rebuild(); if (!this.bars.length || !this.mainS) return;
     if (this.full.length !== prev) { this.reload(); return; }
     this.mainS.update(this.mainPt(this.bars[this.bars.length - 1]));
     for (const i of app.inds) this.renderInst(i, false);
-    for (const d of this.draws) if (d.type === 'avwap') { const s = this.avS.get(d.id); if (s) { const v = this.avwapData(d); s.update(v[v.length - 1]); } }
+    for (const d of this.draws) if (d.type === 'avwap') this.avwapData(d);
     for (const c of this.cmps) { const a = agg(this.src(c.sym), app.tf), l = a[a.length - 1]; if (l) { c.m.set(l.time, l.close); c.s.update({ time: l.time, value: l.close } as any); } }
     this.renderScripts(false); this.markers(); this.legend();
   }
@@ -145,7 +148,12 @@ export class ChartEngine {
       if (def.step) o.autoscaleInfoProvider = () => null; // level lines (PDH, pivots...) shouldn't squash the candles
       if (def.vol) o.priceScaleId = 'vol';
       inst._s[k] = col === 'hist' ? ch.addHistogramSeries({ ...o, priceFormat: def.vol ? { type: 'volume' } : { type: 'price', precision: 2, minMove: 0.01 } })
-        : ch.addLineSeries({ ...o, color: inst.c[k] || col, lineWidth: st.w ?? (k === 'v' && inst.id === 'vwap' ? 2 : 1.5), lineType: def.step ? 1 : 0, lineStyle: st.s ?? (def.step ? 2 : 0) });
+        : (() => {
+          // lines thinner than 1px: the chart library can't draw them, so on the main chart we draw them ourselves (frame()),
+          // in indicator panes a half-transparent 1px line looks the same
+          const w = st.w ?? (k === 'v' && inst.id === 'vwap' ? 2 : 1.5), thin = w < 1, c0 = inst.c[k] || col;
+          return ch.addLineSeries({ ...o, color: thin ? (def.ov ? 'rgba(0,0,0,0)' : hexA(c0, 0.55)) : c0, lineWidth: thin ? 1 : w, lineType: def.step ? 1 : 0, lineStyle: st.s ?? (def.step ? 2 : 0), lastValueVisible: thin && def.ov ? false : o.lastValueVisible });
+        })();
     }
     if (def.vol) ch.priceScale('vol').applyOptions({ scaleMargins: { top: 0.85, bottom: 0 } });
     if (def.levels) { const k = Object.keys(def.lines).find((k) => def.lines[k][1] !== 'hist'); if (k) for (const v of def.levels(inst.p)) inst._s[k].createPriceLine({ price: v, color: this.PAL.mute, lineWidth: 1, lineStyle: 2, axisLabelVisible: false }); }
@@ -200,18 +208,14 @@ export class ChartEngine {
 
   // ---------- anchored VWAP ----------
   private avwapData(d: Drawing) {
-    const ai = Math.max(0, Math.min(this.bars.length - 1, Math.round(this.t2l(d.pts[0].t)))); let pv = 0, v = 0; const out: any[] = [];
-    for (let i = ai; i < this.bars.length; i++) { const b = this.bars[i], tp = (b.high + b.low + b.close) / 3; pv += tp * b.volume; v += b.volume; out.push({ time: b.time, value: v ? pv / v : tp }); }
+    const B = this.vwapBars(), ai = Math.max(0, Math.min(B.length - 1, Math.round(this.t2l(d.pts[0].t)))); let pv = 0, v = 0; const out: any[] = [];
+    for (let i = ai; i < B.length; i++) { const b = B[i], tp = (b.high + b.low + b.close) / 3; pv += tp * b.volume; v += b.volume; out.push({ time: b.time, value: v ? pv / v : tp }); }
     d._ai = ai; d._v = out; return out;
   }
   renderAvwaps() {
-    const ids = new Set<string>();
-    for (const d of this.draws) if (d.type === 'avwap') {
-      ids.add(d.id); let s = this.avS.get(d.id);
-      if (!s) { s = (this.chart as any).addLineSeries({ color: d.color, lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false }); this.avS.set(d.id, s!); }
-      s!.applyOptions({ color: d.color, visible: !this.hideD && !d.hide } as any); s!.setData(this.avwapData(d));
-    }
-    for (const [id, s] of this.avS) if (!ids.has(id)) { this.chart.removeSeries(s); this.avS.delete(id); }
+    // drawn on the overlay with the drawing's own width / style (0.5px works); here we only compute the values
+    for (const d of this.draws) if (d.type === 'avwap') this.avwapData(d);
+    for (const [, s] of this.avS) this.chart.removeSeries(s); this.avS.clear();
   }
 
   // ---------- alert lines ----------
@@ -224,6 +228,7 @@ export class ChartEngine {
   onLegend(f: () => void) { this.legendSubs.add(f); return () => this.legendSubs.delete(f); }
   private idxAt() { if (this.hb == null) return this.bars.length - 1; const i = this.bars.findIndex((b) => b.time === this.hb); return i < 0 ? this.bars.length - 1 : i; }
   legend() {
+    if (!this.mine()) return withCx(this.cx, () => this.legend());
     const i = this.idxAt(), b = this.bars[i], CS = app.CS; if (!b) { this.el.legend.innerHTML = ''; return; }
     const p = this.bars[i - 1] || b, c = b.close >= b.open ? 'up' : 'dn', ch = b.close - p.close;
     const btn = (u: string, a: string, icon: string, label: string) => `<button data-a="${a}" data-u="${esc(u)}" aria-label="${label}">${icon}</button>`;
@@ -295,7 +300,7 @@ export class ChartEngine {
     if (this.tool === 'cursor') return; const n = TD[this.tool][2], t = this.tool;
     if ((n === -1 || n === 0) && this.pts.length < 2) { this.pts = []; return; }
     this.pushUndo();
-    const d: Drawing = { id: uid(), type: t, pts: this.pts.slice(), color: t === 'avwap' ? '#f23645' : t === 'measure' || t === 'daterange' ? '#2962ff' : this.color, w: t === 'brush' ? 2 : 1.5, dash: 0, ext: t === 'tray' ? 'right' : t === 'ext' ? 'both' : 'none', fill: true };
+    const d: Drawing = { id: uid(), type: t, pts: this.pts.slice(), color: t === 'avwap' ? '#f23645' : t === 'measure' || t === 'daterange' ? '#2962ff' : this.color, w: t === 'brush' ? 2 : t === 'avwap' ? 1 : 1.5, dash: 0, ext: t === 'tray' ? 'right' : t === 'ext' ? 'both' : 'none', fill: true };
     this.draws.push(d); this.persist(); if (t === 'avwap') this.renderAvwaps(); this.setTool('cursor'); this.setSel(d);
     if (TXT.includes(t)) { app.ui.modal = { type: 'text', id: d.id }; bump(); }
   }
@@ -307,6 +312,16 @@ export class ChartEngine {
     for (const p of T.pos) { const r = p.r; if (!r) continue; for (const k of ['sl', 'tp'] as const) { const v = r[k]; if (v == null) continue; const s = r.m === 'prem' ? levelFor(p.k, p.cp === 'C', p.ex, v) : r.m === 'und' ? v / RATIO : v; if (s == null) continue; out.push({ p, k, v: toC(s), pl: plAt(p, v) }); } }
     return out;
   }
+  // working limit orders as lines at the SPX/SPY level where the option would trade at the limit price
+  private odrag: { o: WorkOrder; px: number } | null = null; private ordTags: { x: number; y: number; w: number; h: number; o: WorkOrder }[] = [];
+  orderLines() {
+    if (app.cur !== 'SPX' && app.cur !== 'SPY') return [];
+    const toC = (s: number) => (app.cur === 'SPX' ? s * RATIO : s), out: { o: WorkOrder; v: number; px: number }[] = [];
+    for (const o of workingOrders()) { const px = this.odrag?.o.id === o.id ? this.odrag.px : o.px, s = levelFor(o.k, o.cp === 'C', o.ex, px); if (s != null) out.push({ o, v: toC(s), px }); }
+    return out;
+  }
+  // option price for a chart level (SPX or SPY)
+  optAt(o: { k: number; cp: string; ex: number }, chartPrice: number) { const s = app.cur === 'SPX' ? chartPrice / RATIO : chartPrice; return Math.max(0.01, Math.round(quote(o.k, o.cp === 'C', o.ex, s).mid * 100) / 100); }
   private riskFromChart(p: Position, price: number) { const s = app.cur === 'SPX' ? price / RATIO : price, r = p.r!; return Math.round((r.m === 'prem' ? quote(p.k, p.cp === 'C', p.ex, s).mid : r.m === 'und' ? s * RATIO : s) * 100) / 100; }
   get draggingPos() { return this.rdrag?.L.p ?? null; }
 
@@ -335,6 +350,10 @@ export class ChartEngine {
     wrap.addEventListener('pointerdown', (e) => {
       if ((e.target as HTMLElement).closest('.float,.lb,.qbar,.tfq')) return; const [x, y] = this.loc(e);
       if (this.tool === 'cursor') {
+        const tg = this.ordTags.find((t) => x >= t.x && x <= t.x + t.w && y >= t.y && y <= t.y + t.h);
+        if (tg) { e.stopPropagation(); e.preventDefault(); cancelWork(tg.o); return; }
+        const tl0 = e.pointerType === 'touch' ? 12 : 6, OL = this.orderLines().find((L) => { const yy = this.Y(L.v); return yy !== null && Math.abs(yy - y) < tl0; });
+        if (OL) { e.stopPropagation(); e.preventDefault(); this.odrag = { o: OL.o, px: OL.o.px }; try { wrap.setPointerCapture(e.pointerId); } catch { /* */ } return; }
         const tl = e.pointerType === 'touch' ? 12 : 6, L = this.riskLines().find((L) => { const yy = this.Y(L.v); return yy !== null && Math.abs(yy - y) < tl; });
         if (L) { e.stopPropagation(); e.preventDefault(); this.rdrag = { L, orig: L.p.r![L.k] }; try { wrap.setPointerCapture(e.pointerId); } catch { /* */ } return; }
       }
@@ -347,8 +366,9 @@ export class ChartEngine {
       this.drag = { d, h, x0: x, y0: y, xy: d.pts.map((p) => [this.X(p.t), this.Y(p.p)]), moved: false, copy: e.ctrlKey || e.metaKey };
       try { wrap.setPointerCapture(e.pointerId); } catch { /* */ }
     }, true);
-    for (const t of ['mousedown', 'touchstart']) wrap.addEventListener(t, (e) => { if (this.drag || this.rdrag) { e.stopPropagation(); if (t === 'touchstart') e.preventDefault(); } }, { capture: true, passive: false } as any);
+    for (const t of ['mousedown', 'touchstart']) wrap.addEventListener(t, (e) => { if (this.drag || this.rdrag || this.odrag) { e.stopPropagation(); if (t === 'touchstart') e.preventDefault(); } }, { capture: true, passive: false } as any);
     wrap.addEventListener('pointermove', (e) => {
+      if (this.odrag) { const p = this.mainS?.coordinateToPrice(this.loc(e)[1]); if (p != null) this.odrag.px = this.optAt(this.odrag.o, p as number); return; }
       if (this.rdrag) { const p = this.mainS?.coordinateToPrice(this.loc(e)[1]); if (p != null) this.rdrag.L.p.r[this.rdrag.L.k] = this.riskFromChart(this.rdrag.L.p, p as number); return; }
       if (!this.drag) return; const [x, y] = this.loc(e), dx = x - this.drag.x0, dy = y - this.drag.y0; if (!this.drag.moved && Math.hypot(dx, dy) < 3) return;
       if (!this.drag.moved) { this.drag.moved = true; this.pushUndo(); if (this.drag.copy && !this.drag.h) { const c = JSON.parse(JSON.stringify(this.strip(this.drag.d))); c.id = uid(); this.draws.push(c); this.drag.d = c; this.setSel(c); } }
@@ -362,6 +382,7 @@ export class ChartEngine {
       if (d.type === 'avwap') this.renderAvwaps();
     });
     const end = () => {
+      if (this.odrag) { const { o, px } = this.odrag; this.odrag = null; moveOrder(o, px); return; }
       if (this.rdrag) {
         const { L, orig } = this.rdrag; this.rdrag = null; if (!T.pos.includes(L.p) || !L.p.r) return; const v = L.p.r[L.k], nm = L.k === 'sl' ? 'Stop' : 'Target';
         if (!valid(L.p, L.k, v)) { L.p.r[L.k] = orig; toast(`${nm} not moved: at ${f2(v)} it would fire right away.`); }
@@ -374,8 +395,13 @@ export class ChartEngine {
   }
 
   // ---------- painting ----------
+  cx: any = null; // this chart's own symbol / timeframe / indicators (see core/charts.ts)
+  private mine = () => !this.cx || !CH.cur || CH.cur === this.cx;
   private frame = () => {
     if (this.dead) return; this.raf = requestAnimationFrame(this.frame); if (!this.mainS) return;
+    if (!this.mine()) { withCx(this.cx, this.paintFrame); return; } this.paintFrame();
+  };
+  private paintFrame = () => {
     const ov = this.el.ov, ctx = this.ctx, dpr = devicePixelRatio || 1, W = ov.clientWidth, H = ov.clientHeight;
     if (ov.width !== Math.round(W * dpr) || ov.height !== Math.round(H * dpr)) { ov.width = Math.round(W * dpr); ov.height = Math.round(H * dpr); }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
@@ -390,12 +416,25 @@ export class ChartEngine {
       for (let i = a; i <= b; i++) { const u = A[i], l = Bv[i], x = this.X(this.bars[i].time); if (u == null || l == null || x == null) { if (top.length) { this.fillBand(ctx, top, bot, inst.fill || fc); top.length = 0; bot.length = 0; } continue; } const y1 = this.Y(u as number), y2 = this.Y(l as number); if (y1 == null || y2 == null) continue; top.push([x, y1]); bot.push([x, y2]); }
       if (top.length) this.fillBand(ctx, top, bot, inst.fill || fc);
     }
+    if (r) for (const inst of app.inds) {
+      const def = IND[inst.id]; if (!def.ov || inst.hide || !inst._d) continue;
+      for (const [k, [, col]] of Object.entries(def.lines)) { const st = inst.st?.[k]; if (!st || st.w == null || st.w >= 1 || st.v === false || col === 'hist') continue; this.thinLine(ctx, inst._d[k], r, inst.c[k] || col, st.w, st.s ?? (def.step ? 2 : 0), !!def.step); }
+    }
+    if (r) for (const si of SCR.on) if (!si.hide && si.out) for (const p of si.out.plots) if (p.width < 1 && !p.pane) this.thinLine(ctx, p.values, r, p.color || app.CS.textC || this.PAL.ink, p.width, p.style === 'dashed' ? 2 : p.style === 'dotted' ? 1 : 0, p.style === 'step');
     this.paintScripts(ctx, pw, ph);
     if (!this.hideD) for (const d of this.draws) if (!d.hide) paint(g, d, d === this.sel, pw, ph);
     for (const L of this.riskLines()) {
       const y = this.Y(L.v); if (y === null) continue; const c = L.k === 'sl' ? app.CS.slC : app.CS.tpC, act = this.rdrag && this.rdrag.L.p === L.p && this.rdrag.L.k === L.k;
       ctx.strokeStyle = c; ctx.lineWidth = act ? 2 : 1.2; ctx.setLineDash([6, 4]); seg(ctx, 0, y, pw, y); ctx.setLineDash([]);
-      tag(ctx, `${L.k === 'sl' ? (L.p.r!.tr > 0 ? 'TRAIL' : 'SL') : 'TP'} ${L.p.k}${L.p.cp} x${L.p.q}  ${money(L.pl)}`, 8, y, c); tag(ctx, f2(L.v), pw - 62, y, c);
+      tag(ctx, `${L.k === 'sl' ? (L.p.r!.tr > 0 ? 'TRAIL' : 'SL') : 'TP'} ${L.p.k}${L.p.cp} x${L.p.q} ≈ ${f2(this.optAt(L.p, L.v))}  ${money(L.pl)}`, 8, y, c); tag(ctx, f2(L.v), pw - 62, y, c);
+    }
+    // working limit orders: drag the line to change the price, click × to cancel
+    this.ordTags = [];
+    for (const L of this.orderLines()) {
+      const y = this.Y(L.v); if (y === null) continue; const c = L.o.side === 'BUY' ? '#2962ff' : '#e91e63', act = this.odrag?.o.id === L.o.id;
+      ctx.strokeStyle = c; ctx.lineWidth = act ? 2 : 1.2; ctx.setLineDash([2, 3]); seg(ctx, 0, y, pw, y); ctx.setLineDash([]);
+      const w = tag(ctx, `${L.o.side === 'BUY' ? 'BUY' : 'SELL'} LMT ${L.o.n} × ${L.o.k}${L.o.cp} @ ${f2(L.px)}${L.o.live ? '' : ' (practice)'}`, 8, y, c), xx = 8 + w[2] + 3;
+      const cw = tag(ctx, '×', xx, y, c); this.ordTags.push({ x: cw[0], y: cw[1], w: cw[2], h: cw[3], o: L.o }); tag(ctx, f2(L.v), pw - 62, y, c);
     }
     // entry lines: where you got in (underlying price), contracts, average price, cost and live P/L
     if (app.cur === 'SPX' || app.cur === 'SPY') for (const p of T.pos) {
@@ -447,7 +486,7 @@ export class ChartEngine {
     const plots = inst.out?.plots || [], have = inst._s || (inst._s = {}), seen = new Set<string>();
     for (const p of plots) {
       seen.add(p.name); let s = have[p.name];
-      const opt: any = { color: p.color || this.PAL.ink, lineWidth: Math.max(1, Math.min(4, p.width)), priceLineVisible: false, lastValueVisible: true, crosshairMarkerVisible: false, lineStyle: p.style === 'dashed' ? 2 : p.style === 'dotted' ? 1 : 0, lineType: p.style === 'step' ? 1 : 0, title: '' };
+      const thin = p.width < 1, opt: any = { color: thin ? (p.pane ? hexA(p.color || this.PAL.ink, 0.55) : 'rgba(0,0,0,0)') : p.color || this.PAL.ink, lineWidth: Math.max(1, Math.min(4, p.width)), priceLineVisible: false, lastValueVisible: !thin || p.pane, crosshairMarkerVisible: false, lineStyle: p.style === 'dashed' ? 2 : p.style === 'dotted' ? 1 : 0, lineType: p.style === 'step' ? 1 : 0, title: '' };
       if (p.pane) { opt.priceScaleId = 'scr-' + inst.u; }
       const isNew = !s;
       if (!s) { s = have[p.name] = (this.chart as any).addLineSeries(opt); if (p.pane) this.chart.priceScale('scr-' + inst.u).applyOptions({ scaleMargins: { top: 0.75, bottom: 0.02 } }); }
@@ -500,6 +539,12 @@ export class ChartEngine {
         if (tb.border !== 'none') { ctx.strokeStyle = col(tb.border); ctx.lineWidth = 1; ctx.strokeRect(Math.round(x) + 0.5, Math.round(y) + 0.5, Math.round(W), Math.round(H)); for (let i = 1; i < tb.rows.length; i++) seg(ctx, x, Math.round(y + i * rh) + 0.5, x + W, Math.round(y + i * rh) + 0.5); }
       }
     }
+  }
+  private thinLine(ctx: CanvasRenderingContext2D, a: any[] | undefined, r: any, color: string, w: number, style: number, step: boolean) {
+    if (!a) return; const i0 = Math.max(0, Math.floor(r.from) - 1), i1 = Math.min(this.bars.length - 1, Math.ceil(r.to) + 1);
+    ctx.strokeStyle = color; ctx.lineWidth = w; ctx.setLineDash(style === 2 ? [6, 4] : style === 1 ? [2, 3] : []); ctx.beginPath(); let on = false, py = 0;
+    for (let i = i0; i <= i1; i++) { const v = a[i], x = this.X(this.bars[i].time); if (v == null || x == null) { on = false; continue; } const y = this.Y(v); if (y == null) { on = false; continue; } if (!on) { ctx.moveTo(x, y); on = true; } else { if (step) ctx.lineTo(x, py); ctx.lineTo(x, y); } py = y; }
+    ctx.stroke(); ctx.setLineDash([]);
   }
   private fillBand(ctx: CanvasRenderingContext2D, top: number[][], bot: number[][], c: string) { ctx.fillStyle = c; ctx.beginPath(); top.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); for (let i = bot.length - 1; i >= 0; i--) ctx.lineTo(bot[i][0], bot[i][1]); ctx.closePath(); ctx.fill(); }
   private paintScriptAxis(ctx: CanvasRenderingContext2D, pw: number) {

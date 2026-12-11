@@ -1,3 +1,5 @@
+import { BUILD, checkUpdate } from '../core/update';
+import { eachChart } from '../core/charts';
 import { useEffect, useRef, useState } from 'react';
 import { app, bump, persistUi, toast, useApp } from '../core/app';
 import { A, opTxt, saveAlerts } from '../core/alerts';
@@ -9,6 +11,9 @@ import { TD } from '../chart/drawings';
 import { Ic } from './Icons';
 import { ActiveTrader, PosList, setAt } from './ActiveTrader';
 import { ScriptEditor } from './ScriptEditor';
+import { ColorBtn } from './ColorPicker';
+import { SLOTS, saveTheme, TH, THEME_DEF, THEME_PRESETS } from '../core/theme';
+import { CS_PRESETS, saveCS } from '../core/app';
 
 export const openTicket = (k: number, cp: 'C' | 'P', ex: number, side: 'b' | 's', lim: string, qty = 1) => { setAt({ k, cp, ex }); app.ui.ticket = { k, cp, ex, side, lim, qty }; bump(); };
 export function switchSym(sym: string) { app.feed.ensure(sym); app.engine?.setSymbol(sym); if (innerWidth < 900) app.ui.view = 'chart'; bump(); }
@@ -24,6 +29,28 @@ function Watchlist() {
         <button className="rm ib sm" aria-label={`Remove ${sym}`} onClick={(e) => { e.stopPropagation(); app.watch = app.watch.filter((x) => x !== sym); save('watch', app.watch); bump(); }}><Ic n="x" s={16} /></button>
       </div>;
     }) : <p className="empty">Tap + to add symbols.</p>}</div><PosList /></div>;
+}
+// Appearance: light / dark / follow Windows, presets, and your own colour for every part of the platform.
+function Appearance() {
+  const upd = (fn: () => void) => { fn(); saveTheme(); eachChart((x: any) => x.applySettings()); bump(); };
+  const chartFollows = () => { Object.assign(app.CS, { bg: '', bg2: '', gridC: '', textC: '' }); saveCS(); eachChart((x: any) => x.applySettings()); bump(); };
+  return <div className="pv"><div className="ph">Appearance</div>
+    <div className="pb look">
+      <div className="lk-h">Theme</div>
+      <div className="seg wide" role="group" aria-label="Theme">{(['light', 'dark', 'system'] as const).map((m) => <button key={m} aria-pressed={TH.mode === m} onClick={() => upd(() => { TH.mode = m; })}>{m === 'system' ? 'Auto' : m[0].toUpperCase() + m.slice(1)}</button>)}</div>
+      <div className="lk-h">Presets</div>
+      <div className="lk-pre">{Object.entries(THEME_PRESETS).map(([n, p]) => <button key={n} onClick={() => upd(() => { Object.assign(TH, THEME_DEF, p); })}><i style={{ background: p.bg || (p.mode === 'dark' ? '#131722' : '#ffffff') }}><b style={{ background: p.acc || '#2962ff' }} /></i>{n}</button>)}</div>
+      <div className="lk-h">Platform colours</div>
+      {SLOTS.map(([k, l]) => <div className="lk-row" key={k}><span>{l}</span><span className="pair"><ColorBtn label={l} value={(TH[k] as string) || ''} fallback={getComputedStyle(document.documentElement).getPropertyValue(SLOTS.find((x) => x[0] === k)![2]).trim() || '#787b86'} onChange={(c) => upd(() => { (TH as any)[k] = c; })} />{TH[k] && <button className="x" onClick={() => upd(() => { (TH as any)[k] = ''; })}>Reset</button>}</span></div>)}
+      <div className="lk-h">Chart</div>
+      <div className="lk-row"><span>Chart background</span><span className="pair"><ColorBtn label="Chart background" value={app.CS.bg || ''} fallback={getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#ffffff'} onChange={(c) => { app.CS.bg = c; saveCS(); eachChart((x: any) => x.applySettings()); bump(); }} />{app.CS.bg && <button className="x" onClick={() => { app.CS.bg = ''; saveCS(); eachChart((x: any) => x.applySettings()); bump(); }}>Theme</button>}</span></div>
+      <div className="lk-row"><span>Candle colours</span><select aria-label="Candle colours" defaultValue="" onChange={(e) => { const p = CS_PRESETS[e.target.value]; if (p) { Object.assign(app.CS, p); saveCS(); eachChart((x: any) => x.applySettings()); bump(); } e.target.value = ''; }}><option value="" disabled>Choose…</option>{Object.keys(CS_PRESETS).map((k) => <option key={k}>{k}</option>)}</select></div>
+      <button className="btn" onClick={chartFollows}>Make the chart follow the theme</button>
+      <button className="btn" onClick={() => upd(() => { Object.assign(TH, THEME_DEF); })}>Reset all platform colours</button>
+      <p className="rks">More chart options (grid, crosshair, scales) are in Chart settings.</p>
+      <div className="lk-h">App</div>
+      <button className="btn" onClick={() => checkUpdate(true)}>Check for updates{BUILD ? ` (you have build ${BUILD})` : ''}</button>
+    </div></div>;
 }
 function Alerts() {
   return <div className="pv"><div className="ph">Alerts<button className="ib sm" aria-label="Create alert" onClick={() => { app.ui.modal = { type: 'alert', price: app.feed.S[app.cur]?.px || 0 }; bump(); }}><Ic n="plus" s={20} /></button></div>
@@ -44,10 +71,10 @@ function ObjectTree() {
       <button className="ib sm" aria-label="Delete" onClick={(ev) => { ev.stopPropagation(); upd(() => { e.draws = e.draws.filter((x: any) => x !== d); if (d === e.sel) e.setSel(null); }); }}><Ic n="trash" s={16} /></button>
     </div>) : <p className="empty">No drawings on this symbol yet. Pick a tool on the left.</p>}</div></div>;
 }
-const VIEWS: [string, string, string][] = [['wl', 'Watchlist', 'list'], ['at', 'Active Trader', 'ladder'], ['alerts', 'Alerts', 'alarm'], ['tree', 'Object tree', 'tree']];
+const VIEWS: [string, string, string][] = [['wl', 'Watchlist', 'list'], ['at', 'Active Trader', 'ladder'], ['look', 'Appearance', 'palette'], ['alerts', 'Alerts', 'alarm'], ['tree', 'Object tree', 'tree']];
 export function RightPanel() {
   useApp(); const p = app.ui.panel;
-  return <aside className="panel">{p === 'wl' ? <Watchlist /> : p === 'at' ? <ActiveTrader /> : p === 'alerts' ? <Alerts /> : <ObjectTree />}</aside>;
+  return <aside className="panel">{p === 'wl' ? <Watchlist /> : p === 'at' ? <ActiveTrader /> : p === 'look' ? <Appearance /> : p === 'alerts' ? <Alerts /> : <ObjectTree />}</aside>;
 }
 export function RightStrip() {
   useApp(); const ui = app.ui;

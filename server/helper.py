@@ -415,6 +415,19 @@ async def order(body: dict):
         return JSONResponse({'ok': False, 'error': str(e)}, status_code=400)
 
 
+@app.put('/order/{order_id}')
+async def replace(order_id: int, body: dict):
+    """Move a working limit order to a new price (Schwab cancels it and places the replacement)."""
+    try:
+        sym, qty, lim, side = body['symbol'], int(body['qty']), float(body['limit']), body['side']
+        o = option_buy_to_open_limit(sym, qty, f'{lim:.2f}') if side == 'BUY_TO_OPEN' else option_sell_to_close_limit(sym, qty, f'{lim:.2f}')
+        r = await state['client'].replace_order(state['account'], order_id, o)
+        ok = r.status_code in (200, 201)
+        return {'ok': ok, 'error': None if ok else r.text[:300]}
+    except Exception as e:
+        return JSONResponse({'ok': False, 'error': str(e)}, status_code=400)
+
+
 @app.websocket('/stream')
 async def stream(ws: WebSocket):
     await ws.accept(); state['sockets'].add(ws)

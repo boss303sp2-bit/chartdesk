@@ -1,4 +1,5 @@
 // Central app state. Components read from `app` and re-render when `bump()` is called.
+import { CH, withCx } from './charts';
 import { useSyncExternalStore } from 'react';
 import { Feed, SimFeed, SchwabFeed } from './feed';
 import { IndInst } from './indicators';
@@ -63,7 +64,7 @@ export const app = {
 
 export const persistUi = () => { const u = app.ui; save('panel', u.panel); save('panelOpen', u.panelOpen); save('bpTab', u.bpTab); save('bpSize', u.bpSize); save('bpH', u.bpH); };
 export const saveCS = () => save('cs', app.CS);
-export const persistInds = () => save('inds', app.inds.map(({ u, id, p, c, st, fill, hide }) => ({ u, id, p, c, st, fill, hide })));
+export const persistInds = () => save('inds' + ((app as any).sfx || ''), app.inds.map(({ u, id, p, c, st, fill, hide }) => ({ u, id, p, c, st, fill, hide })));
 
 export function toast(text: string) {
   const t = { id: uid(), text }; app.ui.toasts = [...app.ui.toasts.slice(-2), t]; bump();
@@ -72,6 +73,6 @@ export function toast(text: string) {
 
 export function makeFeed() {
   app.feed?.close();
-  app.feed = app.CS.src === 'schwab' ? new SchwabFeed(app.CS.helper.replace(/\/$/, ''), (fit?: boolean, sym?: string) => { if (!sym || app.engine?.uses(sym)) app.engine?.reload(!!fit && sym === app.cur); bump(); }) : new SimFeed();
+  app.feed = app.CS.src === 'schwab' ? new SchwabFeed(app.CS.helper.replace(/\/$/, ''), (fit?: boolean, sym?: string) => { for (const c of CH.list) if (c) withCx(c.cx, () => { if (!sym || c.e.uses(sym)) c.e.reload(!!fit && sym === app.cur); }); bump(); }) : new SimFeed();
   for (const s of new Set([...app.watch, app.cur, 'SPX', 'SPY'])) app.feed.ensure(s);
 }

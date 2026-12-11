@@ -1,3 +1,5 @@
+import { startUpdateChecks } from './core/update';
+import { CH, eachChart } from './core/charts';
 import { Guard } from './components/Guard';
 import { useEffect } from 'react';
 import { app, bump, toast, useApp } from './core/app';
@@ -13,18 +15,23 @@ import { BottomPanel, MobileNav, RightPanel, RightStrip } from './components/Pan
 import { ReplayBar, setFocus, TopBar } from './components/TopBar';
 import { Ticket } from './components/Ticket';
 
+function Charts() {
+  useApp(); const L = CH.layout, n = typeof innerWidth !== 'undefined' && innerWidth < 900 ? 1 : L.n;
+  return <div className={'charts ' + (L.dir === 'v' ? 'v' : 'h')}>{Array.from({ length: n }, (_, i) => <ChartView key={i} idx={i} />)}</div>;
+}
 export default function App() {
   useApp();
   useEffect(() => {
     // one heartbeat a second: prices, chart, stops/targets, alerts, UI
     const id = setInterval(() => {
-      app.feed.step(); app.engine?.tick(); riskTick(app.engine?.draggingPos); checkAlerts();
+      app.feed.step(); eachChart((e) => e.tick()); riskTick(app.engine?.draggingPos); checkAlerts();
       if (app.ui.bpTab === 'chain') refreshChain(app.ui.ex);
       syncJournal(); syncAccount();
       // keep real option quotes fresh for the hotkey expiry and every open position
       if (app.feed.kind === 'schwab') { refreshChain(T.sx.ex); if (T.at) refreshChain(T.at.ex); for (const p of T.pos) refreshChain(p.ex); }
       bump();
     }, 1000);
+    startUpdateChecks();
     const onFs = () => { if (!document.fullscreenElement && app.ui.focus) setFocus(false); };
     document.addEventListener('fullscreenchange', onFs);
     document.addEventListener('keydown', onKey);
@@ -37,7 +44,7 @@ export default function App() {
     <div className={'body' + (ui.panelOpen ? '' : ' nopanel')}>
       <LeftToolbar />
       <div className="center">
-        <ChartView />
+        <Charts />
         <Guard name="Bottom panel"><BottomPanel /></Guard>
       </div>
       {(!narrow || ui.view === 'wl' || ui.view === 'alerts' || ui.view === 'tree' || ui.view === 'at') && (ui.panelOpen || narrow) && !ui.focus && <Guard name="Side panel"><RightPanel /></Guard>}

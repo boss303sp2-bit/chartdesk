@@ -38,6 +38,7 @@ jobs:
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VITE_BUILD: ${{ github.run_number }}
         with:
           tagName: app-v__VERSION__-${{ github.run_number }}
           releaseName: 'ChartDesk v__VERSION__ (build ${{ github.run_number }})'

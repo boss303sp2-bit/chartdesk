@@ -22,7 +22,7 @@ const saved: ScriptDoc[] = load('scripts', []);
 for (const b of BUILTINS) if (!saved.some((s) => s.id === b.id)) saved.push({ ...b, builtin: true });
 export const S = { lib: saved, on: load('sinst', []) as ScriptInst[] };
 export const saveLib = () => save('scripts', S.lib);
-export const saveOn = () => save('sinst', S.on.map(({ u, sid, p, hide }) => ({ u, sid, p, hide })));
+export const saveOn = () => save('sinst' + ((app as any).sfx || ''), S.on.map(({ u, sid, p, hide }) => ({ u, sid, p, hide })));
 export const docOf = (i: ScriptInst) => S.lib.find((d) => d.id === i.sid);
 export const nameOf = (src: string) => (/^\s*\/\/\s*@name\s+(.+)$/m.exec(src)?.[1] || 'Untitled').trim();
 export function newDoc(src = TEMPLATE): ScriptDoc { const d = { id: uid(), name: nameOf(src), src }; S.lib.push(d); saveLib(); return d; }

@@ -11,6 +11,7 @@ import { ColorBtn } from './ColorPicker';
 import { switchSym } from './Panels';
 import { EXT, FILL, TD, TXT } from '../chart/drawings';
 import { ScriptSettings } from './ScriptEditor';
+import { eachChart, saveLayoutAs } from '../core/charts';
 import { addToChart, BUILTIN_IDS, newDoc, S as SL } from '../core/script';
 
 const close = () => { app.ui.modal = null; bump(); };
@@ -66,7 +67,7 @@ function IndSettings({ inst }: { inst: IndInst }) {
           {lines.map(([k, [l, col]]) => { const s = st[k] || {}; return <div className="row" key={k}>
             <span className="pair"><input type="checkbox" aria-label={`Show ${l}`} checked={s.v !== false} onChange={(e) => setL(k, { v: e.target.checked })} />{l}</span>
             <span className="pair"><ColorBtn label={`${l} colour`} value={c[k] || col} onChange={(x) => setC((o: Record<string, string>) => ({ ...o, [k]: x }))} />
-              <select aria-label={`${l} width`} value={s.w ?? (k === 'v' && inst.id === 'vwap' ? 2 : 1.5)} onChange={(e) => setL(k, { w: +e.target.value })}>{[1, 1.5, 2, 3, 4].map((w) => <option key={w} value={w}>{w}px</option>)}</select>
+              <select aria-label={`${l} width`} value={s.w ?? (k === 'v' && inst.id === 'vwap' ? 2 : 1.5)} onChange={(e) => setL(k, { w: +e.target.value })}>{[0.5, 1, 1.5, 2, 3, 4].map((w) => <option key={w} value={w}>{w}px</option>)}</select>
               <select aria-label={`${l} style`} value={s.s ?? (d.step ? 2 : 0)} onChange={(e) => setL(k, { s: +e.target.value })}><option value={0}>Solid</option><option value={2}>Dashed</option><option value={1}>Dotted</option></select></span>
           </div>; })}
           {d.fill && <div className="row"><span className="pair"><input type="checkbox" aria-label="Background fill" checked={fill !== 'none'} onChange={(e) => setFill(e.target.checked ? '' : 'none')} />Background between bands</span>
@@ -147,7 +148,7 @@ function DrawSettings({ id }: { id: string }) {
       <div className="rows">
         {tab === 'style' && <>
           <div className="row"><span>Line</span><span className="pair"><ColorBtn label="Line colour" value={d.color} onChange={(c) => upd((z) => (z.color = c))} />
-            <select aria-label="Width" value={d.w || 1.5} onChange={(ev) => upd((z) => (z.w = +ev.target.value))}>{[1, 1.5, 2, 3, 4].map((w) => <option key={w} value={w}>{w}px</option>)}</select>
+            <select aria-label="Width" value={d.w || 1.5} onChange={(ev) => upd((z) => (z.w = +ev.target.value))}>{[0.5, 1, 1.5, 2, 3, 4].map((w) => <option key={w} value={w}>{w}px</option>)}</select>
             <select aria-label="Style" value={d.dash || 0} onChange={(ev) => upd((z) => (z.dash = +ev.target.value))}><option value={0}>Solid</option><option value={1}>Dashed</option><option value={2}>Dotted</option></select></span></div>
           {EXT.includes(d.type) && <div className="row"><span>Extend</span><select value={d.ext || 'none'} onChange={(ev) => upd((z) => (z.ext = ev.target.value))}><option value="none">No</option><option value="right">Right</option><option value="left">Left</option><option value="both">Both</option></select></div>}
           {FILL.includes(d.type) && <div className="row"><span>Background</span><span className="pair"><input type="checkbox" aria-label="Background" checked={d.fill !== false} onChange={(ev) => upd((z) => (z.fill = ev.target.checked))} /><ColorBtn label="Background colour" value={d.fillC || ''} fallback={d.color} onChange={(c) => upd((z) => { z.fillC = c; z.fill = true; })} /></span></div>}
@@ -189,7 +190,7 @@ function ChartSettings() {
     if (v.live && !app.CS.live) toast('Live orders are on. Every order asks you to confirm first.');
     Object.assign(app.CS, { ...v, ch: +v.ch, chStyle: +v.chStyle, fs: +v.fs, bs: Math.max(2, Math.min(30, +v.bs || 7)) }); saveCS();
     if (srcChanged) { makeFeed(); app.engine.reload(true); }
-    app.engine.applySettings(); close();
+    eachChart((x: any) => x.applySettings()); close();
   }} foot={<Foot extra={<span className="preset"><label htmlFor="tpl">Template</label><select id="tpl" defaultValue="" onChange={(e) => { const p = CS_PRESETS[e.target.value]; if (p) setV((o: any) => ({ ...o, ...p })); }}>
     <option value="" disabled>Choose…</option>{Object.keys(CS_PRESETS).map((k) => <option key={k}>{k}</option>)}</select>
     <button type="button" className="btn" onClick={() => setV({ ...CSDEF, src: v.src, helper: v.helper, live: v.live })}>Defaults</button></span>} />}>
@@ -265,6 +266,13 @@ function ImageDlg({ id }: { id: string }) {
   return <Shell wide title={`${t.name} ×${t.q} · ${money(t.pl)} · ${t.why}`}><img src={t.img!} alt="Chart snapshot at close" className="big" /></Shell>;
 }
 // First-time Schwab setup for the built-in helper: your developer app's key, secret and callback URL.
+function LayoutName() {
+  const [n, setN] = useState('');
+  return <Shell title="Save layout" onSubmit={() => { const v = n.trim(); if (!v) return toast('Give the layout a name.'); saveLayoutAs(v); close(); toast(`Layout "${v}" saved`); }} foot={<Foot ok="Save" />}>
+    <div className="frm"><div className="full"><label htmlFor="lyN">Name</label><input id="lyN" autoFocus maxLength={40} value={n} onChange={(e) => setN(e.target.value)} placeholder="e.g. SPX scalping" /></div>
+    <p className="full pad0">Saves each chart's symbol, timeframe, chart type, indicators and scripts, and the split. Open it from the layout menu.</p></div>
+  </Shell>;
+}
 function SchwabSetup() {
   const [k, setK] = useState(''), [s, setS] = useState(''), [cb, setCb] = useState('https://127.0.0.1:8182'), [busy, setBusy] = useState(false), [old, setOld] = useState<any>(null);
   useEffect(() => { fetch(`${app.CS.helper}/old`).then((r) => r.json()).then(setOld).catch(() => {}); }, []);
@@ -306,6 +314,7 @@ export function Dialogs() {
     case 'image': return <ImageDlg id={m.id} />;
     case 'confirm': return <Confirm text={m.text} ok={m.ok} title={m.title} okText={m.okText} />;
     case 'schwab': return <SchwabSetup />;
+    case 'layoutName': return <LayoutName />;
     case 'script': return <ScriptSettings u={m.u} close={close} ColorBtn={ColorBtn} />;
   }
   return null;

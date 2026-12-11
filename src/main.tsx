@@ -2,6 +2,8 @@ import { createRoot } from 'react-dom/client';
 import App from './App';
 import { makeFeed } from './core/app';
 import './styles.css';
+import { applyTheme } from './core/theme';
+applyTheme();
 
 makeFeed();
 createRoot(document.getElementById('root')!).render(<App />);
