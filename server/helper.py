@@ -11,7 +11,8 @@ and serves the app on http://localhost:8787:
 First draft: it has not been run against a live Schwab account yet. Start with "python helper.py --debug"
 the first time so unexpected message shapes get printed.
 """
-import argparse, asyncio, datetime as dt, json, os, sys
+import argparse, asyncio, datetime as dt, json, os, sys, warnings
+warnings.filterwarnings('ignore')  # hide library deprecation notices in the helper window
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
@@ -201,6 +202,10 @@ async def stream(ws: WebSocket):
 
 
 if __name__ == '__main__':
+    # The Schwab login starts a small redirect server in a child process; a packaged .exe must hand
+    # that child off here instead of parsing it as normal arguments.
+    import multiprocessing
+    multiprocessing.freeze_support()
     ap = argparse.ArgumentParser(); ap.add_argument('--port', type=int, default=8787); ap.add_argument('--debug', action='store_true'); ap.add_argument('--host', default='127.0.0.1', help='use 0.0.0.0 to reach it from your phone (e.g. over Tailscale)')
-    a = ap.parse_args(); DEBUG = a.debug; PORT = a.port
+    a, _ = ap.parse_known_args(); DEBUG = a.debug; PORT = a.port
     uvicorn.run(app, host=a.host, port=a.port)

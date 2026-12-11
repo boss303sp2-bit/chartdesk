@@ -7,7 +7,7 @@ import { TD } from './chart/drawings';
 import { ChartView } from './components/ChartView';
 import { Dialogs } from './components/Dialogs';
 import { LeftToolbar } from './components/LeftToolbar';
-import { closeMenu, MenuHost } from './components/Menu';
+import { closeMenu, MenuHost, menuOpen } from './components/Menu';
 import { BottomPanel, MobileNav, RightPanel, RightStrip } from './components/Panels';
 import { ReplayBar, setFocus, TopBar } from './components/TopBar';
 import { Ticket } from './components/Ticket';
@@ -51,6 +51,7 @@ export default function App() {
 function onKey(e: KeyboardEvent) {
   const t = e.target as HTMLElement; if (t.matches('input,select,textarea')) return;
   const k = e.key.toLowerCase(), en = app.engine, ui = app.ui, modal = !!ui.modal || !!ui.ticket;
+  if (e.key === 'Escape' && menuOpen) { closeMenu(); return; }
   if (e.key === 'Escape') { closeMenu(); if (ui.focus) setFocus(false); ui.modal = null; ui.ticket = null; en?.setTool('cursor'); en?.setSel(null); bump(); return; }
   if (modal || !en) return;
   if ((e.key === 'Delete' || e.key === 'Backspace') && en.sel) { e.preventDefault(); en.delSel(); }

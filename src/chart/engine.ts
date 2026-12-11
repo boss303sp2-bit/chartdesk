@@ -192,7 +192,7 @@ export class ChartEngine {
   // ---------- alert lines ----------
   refreshAlertLines() {
     if (!this.mainS) return; for (const l of this.alertLines) try { this.mainS.removePriceLine(l); } catch { /* gone */ }
-    this.alertLines = A.list.filter((a) => a.on && a.sym === app.cur).map((a) => this.mainS!.createPriceLine({ price: a.price, color: '#ff9800', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: 'Alert' } as any));
+    this.alertLines = A.list.filter((a) => a.on && a.sym === app.cur).map((a) => this.mainS!.createPriceLine({ price: a.price, color: app.CS.alC, lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: 'Alert' } as any));
   }
 
   // ---------- legend (written as HTML; clicks are handled in ChartView) ----------
@@ -339,9 +339,17 @@ export class ChartEngine {
     for (const inst of app.inds) if (inst.id === 'vpvr' && !inst.hide && r) { const a = Math.max(0, Math.floor(r.from)), b = Math.min(this.bars.length - 1, Math.ceil(r.to)); drawProfile(g, this.bars.slice(a, b + 1), pw, (pw * inst.p.width) / 100, true, inst.p.rows, inst.p.va); }
     if (!this.hideD) for (const d of this.draws) if (!d.hide) paint(g, d, d === this.sel, pw, ph);
     for (const L of this.riskLines()) {
-      const y = this.Y(L.v); if (y === null) continue; const c = L.k === 'sl' ? this.PAL.dn : this.PAL.up, act = this.rdrag && this.rdrag.L.p === L.p && this.rdrag.L.k === L.k;
+      const y = this.Y(L.v); if (y === null) continue; const c = L.k === 'sl' ? app.CS.slC : app.CS.tpC, act = this.rdrag && this.rdrag.L.p === L.p && this.rdrag.L.k === L.k;
       ctx.strokeStyle = c; ctx.lineWidth = act ? 2 : 1.2; ctx.setLineDash([6, 4]); seg(ctx, 0, y, pw, y); ctx.setLineDash([]);
       tag(ctx, `${L.k === 'sl' ? (L.p.r!.tr > 0 ? 'TRAIL' : 'SL') : 'TP'} ${L.p.k}${L.p.cp} x${L.p.q}  ${money(L.pl)}`, 8, y, c); tag(ctx, f2(L.v), pw - 62, y, c);
+    }
+    // entry lines: where you got in (underlying price), contracts, average price, cost and live P/L
+    if (app.cur === 'SPX' || app.cur === 'SPY') for (const p of T.pos) {
+      const lv = app.cur === 'SPX' ? p.u0.und : p.u0.spy, y = this.Y(lv); if (y === null || !lv) continue;
+      const pl = (bidOf(p) - p.px) * 100 * p.q, c = app.CS.enC;
+      ctx.strokeStyle = c; ctx.lineWidth = 1.2; ctx.setLineDash([]); seg(ctx, 0, y, pw, y);
+      const w = tag(ctx, `${p.q} × ${p.k}${p.cp} @ ${f2(p.px)} · ${money(p.px * 100 * p.q)}`, 8, y, c);
+      tag(ctx, `${pl >= 0 ? '+' : ''}${money(pl)}`, 8 + w[2] + 4, y, pl >= 0 ? this.PAL.up : this.PAL.dn); tag(ctx, f2(lv), pw - 62, y, c);
     }
     if (this.tool !== 'cursor' && this.hover) {
       if (this.pts.length) paint(g, { id: '', type: this.tool, pts: [...this.pts, ...(this.brushing ? [] : [this.hover])], color: this.color, w: 1.5, ext: this.tool === 'tray' ? 'right' : this.tool === 'ext' ? 'both' : 'none' }, false, pw, ph);

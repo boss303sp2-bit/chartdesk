@@ -4,7 +4,8 @@ import { parseTf, tz } from '../core/bars';
 import { expShort, exps, quote } from '../core/options';
 import { flatten, scalp, scalpStrike, sellLast, T, undPx } from '../core/trading';
 import { f2, save } from '../core/util';
-import { COLORS, ChartEngine } from '../chart/engine';
+import { ChartEngine } from '../chart/engine';
+import { ColorBtn } from './ColorPicker';
 import { EXT, FILL, PRICEL, TXT } from '../chart/drawings';
 import { Ic } from './Icons';
 import { setTf } from './TopBar';
@@ -52,7 +53,9 @@ export function ChartView() {
         <span>Interval</span><input autoFocus value={tfq} maxLength={5} aria-label="Type an interval" onChange={(ev) => setTfq(ev.target.value)} onBlur={() => setTfq(null)} onKeyDown={(ev) => ev.key === 'Escape' && setTfq(null)} />
       </form>}
       {sel && e && <div className="float">
-        <span style={{ display: 'flex' }}>{COLORS.map((c) => <button key={c} className="sw" style={{ background: c }} aria-label={`Colour ${c}`} aria-pressed={c === sel.color} onClick={() => { e.color = c; e.editSel((d) => (d.color = c)); }} />)}</span>
+        <ColorBtn label="Line colour" value={sel.color} onChange={(c) => { e.color = c; e.editSel((d) => (d.color = c)); }} />
+        {FILL.includes(sel.type) && <ColorBtn label="Background colour" value={sel.fillC || ''} fallback={sel.color} onChange={(c) => e.editSel((d) => { d.fillC = c; d.fill = true; })} />}
+        {(TXT.includes(sel.type) || ['fib', 'fibext', 'gann', 'xabcd', 'abcd', 'measure', 'daterange'].includes(sel.type)) && <ColorBtn label="Text colour" value={sel.textC || ''} fallback={sel.color} onChange={(c) => e.editSel((d) => (d.textC = c))} />}
         <span className="fsep" />
         <select className="fsel" aria-label="Line width" value={sel.w || 1.5} onChange={(ev) => e.editSel((d) => (d.w = +ev.target.value))}>{[1, 1.5, 2, 3, 4].map((w) => <option key={w} value={w}>{w}px</option>)}</select>
         <select className="fsel" aria-label="Line style" value={sel.dash || 0} onChange={(ev) => e.editSel((d) => (d.dash = +ev.target.value))}><option value={0}>Solid</option><option value={1}>Dashed</option><option value={2}>Dotted</option></select>

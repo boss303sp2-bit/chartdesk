@@ -15,6 +15,7 @@ export const CSDEF = {
   pline: true, countdown: true, ohlc: true, chg: true, ivals: true,
   tzMode: 'local' as 'local' | 'et' | 'utc', eth: true, sbreaks: false,
   bg: '', bg2: '', gridC: '', textC: '', fs: 12, grid: true, vgrid: true, ch: 0, chStyle: 2, chC: '', wm: false, bs: 7,
+  slC: '#f23645', tpC: '#089981', enC: '#2962ff', alC: '#ff9800', // stop, target, entry and alert lines
   src: 'sim' as 'sim' | 'schwab', helper: 'http://localhost:8787', live: false,
 };
 // Colour presets for the Settings dialog ("Template")
@@ -51,7 +52,7 @@ export const app = {
   CS: { ...CSDEF, ...load('cs', {}) } as ChartSettings,
   ui: {
     panel: load('panel', 'wl') as 'wl' | 'alerts' | 'tree', panelOpen: load('panelOpen', true),
-    bpTab: load('bpTab', 'pos') as 'pos' | 'chain' | 'graph' | 'jr' | 'log', bpSize: load('bpSize', 'normal') as 'min' | 'normal' | 'max',
+    bpTab: load('bpTab', 'pos') as 'pos' | 'chain' | 'graph' | 'jr' | 'log', bpSize: load('bpSize', 'normal') as 'min' | 'normal' | 'max', bpH: load('bpH', 300),
     view: 'chart' as string, focus: false, penOpen: false, modal: null as Modal, ex: 0,
     ticket: null as null | { k: number; cp: 'C' | 'P'; ex: number; side: 'b' | 's'; lim: string; qty: number },
     toasts: [] as Toast[], hint: '', replay: { pick: false, on: false, play: false, speed: 1, info: '' },
@@ -60,7 +61,7 @@ export const app = {
   engine: null as any,
 };
 
-export const persistUi = () => { const u = app.ui; save('panel', u.panel); save('panelOpen', u.panelOpen); save('bpTab', u.bpTab); save('bpSize', u.bpSize); };
+export const persistUi = () => { const u = app.ui; save('panel', u.panel); save('panelOpen', u.panelOpen); save('bpTab', u.bpTab); save('bpSize', u.bpSize); save('bpH', u.bpH); };
 export const saveCS = () => save('cs', app.CS);
 export const persistInds = () => save('inds', app.inds.map(({ u, id, p, c, hide }) => ({ u, id, p, c, hide })));
 

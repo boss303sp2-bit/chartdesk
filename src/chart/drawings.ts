@@ -4,7 +4,7 @@ import { Bar } from '../core/bars';
 import { f2, hexA } from '../core/util';
 
 export interface Pt { t: number; p: number }
-export interface Drawing { id: string; type: string; pts: Pt[]; color: string; w?: number; dash?: number; ext?: string; fill?: boolean; text?: string; lock?: boolean; hide?: boolean; _o?: any; _ai?: number; _v?: any[] }
+export interface Drawing { id: string; type: string; pts: Pt[]; color: string; fillC?: string; textC?: string; w?: number; dash?: number; ext?: string; fill?: boolean; text?: string; lock?: boolean; hide?: boolean; _o?: any; _ai?: number; _v?: any[] }
 
 // key: [name, icon, points] (0 = freehand brush, -1 = until you finish)
 export const TD: Record<string, [string, string, number]> = {
@@ -43,6 +43,7 @@ const FIB = [0, 0.236, 0.382, 0.5, 0.618, 0.786, 1], FIBC = ['#787b86', '#f23645
 const ratio = (a: number, b: number) => (Math.abs(b) < 1e-9 ? '—' : Math.abs(a / b).toFixed(3));
 
 type XYp = [number, number];
+const fillOf = (d: Drawing, a: number) => d.fillC || hexA(d.color, a);
 export function build(g: Ctx, d: Drawing, W: number, H: number) {
   const o: any = { s: [], f: [], e: [], t: [] }, c = d.color, P = d.pts.map((q) => { const x = g.X(q.t), y = g.Y(q.p); return x === null || y === null ? null : ([x, y] as XYp); });
   if (P.some((q) => !q)) return o;
@@ -64,7 +65,7 @@ export function build(g: Ctx, d: Drawing, W: number, H: number) {
       const a2 = XY({ t: d.pts[0].t, p: pr[0] + off }), b2 = XY({ t: d.pts[1].t, p: pr[1] + off }); if (!a2 || !b2) break;
       const m = d.ext || 'none', L1 = extend(a[0], a[1], b[0], b[1], W, H, m), L2 = extend(a2[0], a2[1], b2[0], b2[1], W, H, m);
       S(...L1); S(...L2); S((L1[0] + L2[0]) / 2, (L1[1] + L2[1]) / 2, (L1[2] + L2[2]) / 2, (L1[3] + L2[3]) / 2, null, 1);
-      if (d.fill !== false) F([[L1[0], L1[1]], [L1[2], L1[3]], [L2[2], L2[3]], [L2[0], L2[1]]], hexA(c, 0.1)); break;
+      if (d.fill !== false) F([[L1[0], L1[1]], [L1[2], L1[3]], [L2[2], L2[3]], [L2[0], L2[1]]], fillOf(d, 0.1)); break;
     }
     case 'path': case 'brush': poly(); break;
     case 'fib': {
@@ -126,9 +127,9 @@ export function build(g: Ctx, d: Drawing, W: number, H: number) {
       const xa = Math.min(a[0], b[0]), xb = Math.max(a[0], b[0]); o.prof = [g.bars.slice(l0, l1 + 1), xa, (xb - xa) * 0.7, false];
       F([[xa, 0], [xb, 0], [xb, H], [xa, H]], hexA(c, 0.04)); S(xa, 0, xa, H, hexA(c, 0.4)); S(xb, 0, xb, H, hexA(c, 0.4)); break;
     }
-    case 'rect': F([[a[0], a[1]], [b[0], a[1]], [b[0], b[1]], [a[0], b[1]]], d.fill !== false ? hexA(c, 0.14) : null); S(a[0], a[1], b[0], a[1]); S(b[0], a[1], b[0], b[1]); S(b[0], b[1], a[0], b[1]); S(a[0], b[1], a[0], a[1]); break;
-    case 'ellipse': o.e.push([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.abs(b[0] - a[0]) / 2, Math.abs(b[1] - a[1]) / 2, d.fill !== false ? hexA(c, 0.14) : null]); break;
-    case 'triangle': if (cc) { F([a, b, cc], d.fill !== false ? hexA(c, 0.14) : null); S(a[0], a[1], b[0], b[1]); S(b[0], b[1], cc[0], cc[1]); S(cc[0], cc[1], a[0], a[1]); } break;
+    case 'rect': F([[a[0], a[1]], [b[0], a[1]], [b[0], b[1]], [a[0], b[1]]], d.fill !== false ? fillOf(d, 0.14) : null); S(a[0], a[1], b[0], a[1]); S(b[0], a[1], b[0], b[1]); S(b[0], b[1], a[0], b[1]); S(a[0], b[1], a[0], a[1]); break;
+    case 'ellipse': o.e.push([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.abs(b[0] - a[0]) / 2, Math.abs(b[1] - a[1]) / 2, d.fill !== false ? fillOf(d, 0.14) : null]); break;
+    case 'triangle': if (cc) { F([a, b, cc], d.fill !== false ? fillOf(d, 0.14) : null); S(a[0], a[1], b[0], b[1]); S(b[0], b[1], cc[0], cc[1]); S(cc[0], cc[1], a[0], a[1]); } break;
     case 'text': Tg(d.text || 'Text', a[0], a[1], null, c); break;
     case 'callout': S(a[0], a[1], b[0], b[1]); Tg(d.text || 'Note', b[0], b[1], c, '#fff'); break;
     case 'plabel': Tg(f2(pr[0]), a[0] + 8, a[1] - 14, c, '#fff'); S(a[0], a[1], a[0] + 8, a[1] - 8); break;
@@ -177,7 +178,7 @@ export function paint(g: Ctx, d: Drawing, on: boolean, W: number, H: number) {
     if (d.type === 'avwap') { ctx.fillStyle = d.color; ctx.fill(); } else { if (fill) { ctx.fillStyle = fill; ctx.fill(); } ctx.strokeStyle = d.color; ctx.stroke(); }
   }
   if (o.prof) drawProfile(g, ...(o.prof as [Bar[], number, number, boolean]));
-  o.tb = o.t.map(([t, x, y, bg, fg]: any) => tag(ctx, t, x, y, bg, fg || d.color)); d._o = o;
+  o.tb = o.t.map(([t, x, y, bg, fg]: any) => tag(ctx, t, x, y, bg, d.textC || fg || d.color)); d._o = o;
   if (on) { ctx.fillStyle = g.PAL.bg; ctx.lineWidth = 2; for (const q of handles(g, d)) { ctx.strokeStyle = q.i === 't' ? g.PAL.up : q.i === 's' ? g.PAL.dn : d.color; ctx.beginPath(); ctx.arc(q.x, q.y, 5, 0, 7); ctx.fill(); ctx.stroke(); } }
 }
 const inPoly = (x: number, y: number, p: XYp[]) => { let c = false; for (let i = 0, j = p.length - 1; i < p.length; j = i++) { const [xi, yi] = p[i], [xj, yj] = p[j]; if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi || 1e-9) + xi) c = !c; } return c; };

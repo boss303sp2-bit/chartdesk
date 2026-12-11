@@ -5,6 +5,7 @@ import { useApp } from '../core/app';
 let setter: ((m: { r: DOMRect; side: boolean; node: () => ReactNode } | null) => void) | null = null;
 export const openMenu = (anchor: Element, node: () => ReactNode, side = false) => setter?.({ r: anchor.getBoundingClientRect(), side, node });
 export const closeMenu = () => setter?.(null);
+export let menuOpen = false;
 
 export function MenuHost() {
   useApp(); // re-render with the app so menu contents (stars, checkmarks) stay current
@@ -22,6 +23,7 @@ export function MenuHost() {
     el.style.left = Math.max(8, Math.min(m.side ? m.r.right + 4 : m.r.left, innerWidth - w - 8)) + 'px';
     el.style.top = Math.max(8, Math.min(m.side ? m.r.top : m.r.bottom + 4, innerHeight - h - 8)) + 'px';
   });
+  menuOpen = !!m;
   if (!m) return null;
   return <div className="menu" ref={ref}>{m.node()}</div>;
 }

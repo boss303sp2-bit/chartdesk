@@ -7,6 +7,7 @@ import { cname } from '../core/options';
 import { bidOf, meas, Mode, plAt, RCDEF, saveRC, T, UNIT, UNM, undPx, valid, levels } from '../core/trading';
 import { f2, load, money, save, uid } from '../core/util';
 import { Ic } from './Icons';
+import { ColorBtn } from './ColorPicker';
 import { switchSym } from './Panels';
 
 const close = () => { app.ui.modal = null; bump(); };
@@ -47,7 +48,7 @@ function IndSettings({ inst }: { inst: IndInst }) {
       {Object.entries(p).map(([k, v]) => <div key={k}><label htmlFor={'sp-' + k}>{PL[k] || k}</label>{OPTS[k]
         ? <select id={'sp-' + k} value={v} onChange={(e) => setP({ ...p, [k]: e.target.value })}>{OPTS[k].map((o) => <option key={o}>{o}</option>)}</select>
         : <input id={'sp-' + k} type="number" step={k === 'mult' ? 0.1 : 1} inputMode="decimal" value={v} onChange={(e) => setP({ ...p, [k]: e.target.value })} />}</div>)}
-      {Object.entries(d.lines).filter(([, v]) => v[1] !== 'hist').map(([k, [l, col]]) => <div key={k}><label htmlFor={'sc-' + k}>{l} colour</label><input id={'sc-' + k} type="color" value={c[k] || col} onChange={(e) => setC({ ...c, [k]: e.target.value })} /></div>)}
+      {Object.entries(d.lines).filter(([, v]) => v[1] !== 'hist').map(([k, [l, col]]) => <div key={k}><label>{l} colour</label><ColorBtn label={`${l} colour`} value={c[k] || col} onChange={(x) => setC((o: Record<string, string>) => ({ ...o, [k]: x }))} /></div>)}
     </div>
   </Shell>;
 }
@@ -90,14 +91,15 @@ const TABS: [string, string, Row[]][] = [
   ['symbol', 'Symbol', [['up', 'Body', 'pair', 'dn'], ['border', 'Borders', 'bool'], ['bUp', 'Border colours', 'pair', 'bDn'], ['wick', 'Wicks', 'bool'], ['wUp', 'Wick colours', 'pair', 'wDn'], ['pline', 'Last price line', 'bool'], ['countdown', 'Countdown to bar close', 'bool'], ['bs', 'Bar spacing', 'num', [2, 30]]]],
   ['status', 'Status line', [['ohlc', 'OHLC values', 'bool'], ['chg', 'Bar change', 'bool'], ['ivals', 'Indicator values', 'bool']]],
   ['scales', 'Scales and time', [['tzMode', 'Time zone', 'sel', [['local', 'Your time zone'], ['et', 'New York (exchange)'], ['utc', 'UTC']]], ['eth', 'Extended hours', 'bool'], ['sbreaks', 'Session breaks', 'bool'], ['fs', 'Text size', 'sel', [['10', '10'], ['11', '11'], ['12', '12'], ['13', '13'], ['14', '14']]]]],
-  ['look', 'Appearance', [['bg', 'Background', 'sel', BGS], ['bg2', 'Gradient to', 'sel', [['', 'None'], ...BGS.slice(1)]], ['grid', 'Horizontal grid lines', 'bool'], ['vgrid', 'Vertical grid lines', 'bool'], ['gridC', 'Grid colour', 'color'], ['textC', 'Scale text colour', 'color'],
+  ['look', 'Appearance', [['bg', 'Background', 'color'], ['bg2', 'Gradient to (optional)', 'color'], ['grid', 'Horizontal grid lines', 'bool'], ['vgrid', 'Vertical grid lines', 'bool'], ['gridC', 'Grid colour', 'color'], ['textC', 'Scale text colour', 'color'],
     ['ch', 'Crosshair', 'sel', [['0', 'Normal'], ['1', 'Magnet']]], ['chStyle', 'Crosshair line', 'sel', [['0', 'Solid'], ['1', 'Dotted'], ['2', 'Dashed'], ['3', 'Large dashes']]], ['chC', 'Crosshair colour', 'color'], ['wm', 'Symbol watermark', 'bool']]],
+  ['lines', 'Trading lines', [['enC', 'Entry line', 'color'], ['slC', 'Stop line', 'color'], ['tpC', 'Target line', 'color'], ['alC', 'Alert lines', 'color']]],
   ['data', 'Data and trading', [['src', 'Data source', 'sel', [['sim', 'Sample prices'], ['schwab', 'Schwab (through the helper)']]], ['helper', 'Helper address', 'text'], ['live', 'Send real orders to Schwab', 'bool']]],
 ];
 function ChartSettings() {
   const [v, setV] = useState<any>({ ...app.CS }), [tab, setTab] = useState('symbol'), set = (k: string, x: any) => setV((o: any) => ({ ...o, [k]: x }));
   const rows = TABS.find((t) => t[0] === tab)![2];
-  const color = (k: string) => <input type="color" aria-label={k} value={v[k] || '#787b86'} onChange={(e) => set(k, e.target.value)} />;
+  const color = (k: string, l = k) => <ColorBtn label={l} value={v[k] || ''} onChange={(x) => set(k, x)} />;
   return <Shell wide title="Settings" onSubmit={() => {
     const srcChanged = v.src !== app.CS.src || v.helper !== app.CS.helper;
     if (v.live && !app.CS.live) toast('Live orders are on. Every order asks you to confirm first.');
@@ -117,8 +119,8 @@ function ChartSettings() {
         {rows.map(([k, l, ty, op]) => <div className="row" key={k}>
           <span>{l}</span>
           {ty === 'bool' ? <input type="checkbox" aria-label={l} checked={!!v[k]} onChange={(e) => set(k, e.target.checked)} />
-            : ty === 'pair' ? <span className="pair"><small>Up</small>{color(k)}<small>Down</small>{color(op)}</span>
-            : ty === 'color' ? <span className="pair">{color(k)}<button type="button" className="x" onClick={() => set(k, '')}>Theme</button></span>
+            : ty === 'pair' ? <span className="pair"><small>Up</small>{color(k, l + ' up')}<small>Down</small>{color(op, l + ' down')}</span>
+            : ty === 'color' ? <span className="pair">{color(k, l)}{!['slC', 'tpC', 'enC', 'alC'].includes(k) && <button type="button" className="x" onClick={() => set(k, '')}>Theme</button>}</span>
             : ty === 'num' ? <input type="number" min={op[0]} max={op[1]} value={v[k]} onChange={(e) => set(k, e.target.value)} />
             : ty === 'text' ? <input value={v[k]} onChange={(e) => set(k, e.target.value)} />
             : <select value={String(v[k])} onChange={(e) => set(k, e.target.value)}>{op.map(([o, n]: [string, string]) => <option key={o} value={o}>{n}</option>)}</select>}

@@ -148,7 +148,15 @@ function AlertLog() { return <div className="bv"><div className="pb">{A.log.leng
 export function BottomPanel() {
   useApp(); const ui = app.ui, t = ui.bpTab, sz = innerWidth < 900 ? 'normal' : ui.bpSize;
   const setSz = (z: typeof ui.bpSize) => { ui.bpSize = z; persistUi(); bump(); };
-  return <div className={'bp ' + sz}>
+  // drag the top edge to resize, like TradingView's bottom panel
+  const startDrag = (e: React.PointerEvent) => {
+    if (innerWidth < 900) return; e.preventDefault(); const el = e.currentTarget as HTMLElement, y0 = e.clientY, h0 = sz === 'min' ? 38 : ui.bpH; el.classList.add('on'); el.setPointerCapture(e.pointerId);
+    const mv = (ev: PointerEvent) => { const room = (el.closest('.center') as HTMLElement).clientHeight - 220 - (document.querySelector('.panes') as HTMLElement).offsetHeight, h = Math.max(38, Math.min(room, h0 - (ev.clientY - y0))); if (h < 80) { if (ui.bpSize !== 'min') { ui.bpSize = 'min'; bump(); } } else { ui.bpH = h; if (ui.bpSize !== 'normal') ui.bpSize = 'normal'; bump(); } };
+    const up = () => { el.classList.remove('on'); el.removeEventListener('pointermove', mv); el.removeEventListener('pointerup', up); persistUi(); };
+    el.addEventListener('pointermove', mv); el.addEventListener('pointerup', up);
+  };
+  return <div className={'bp ' + sz} style={sz === 'normal' && innerWidth >= 900 ? { height: ui.bpH } : undefined}>
+    <div className="bpdrag" role="separator" aria-orientation="horizontal" aria-label="Resize panel" onPointerDown={startDrag} />
     <div className="bptabs">{BTABS.map(([k, l]) => <button key={k} className="bpt" aria-selected={t === k} onClick={() => { if (t === k && sz !== 'min' && innerWidth >= 900) return setSz('min'); if (sz === 'min') setSz('normal'); ui.bpTab = k as any; persistUi(); bump(); }}>{l}</button>)}
       <span className="sp" /><button className="ib sm desk" aria-label={sz === 'min' ? 'Open panel' : 'Minimize panel'} onClick={() => setSz(sz === 'min' ? 'normal' : 'min')}><Ic n={sz === 'min' ? 'up' : 'down'} s={18} /></button>
       <button className="ib sm desk" aria-label={sz === 'max' ? 'Restore panel' : 'Maximize panel'} onClick={() => setSz(sz === 'max' ? 'normal' : 'max')}><Ic n={sz === 'max' ? 'restore' : 'max'} s={18} /></button></div>
