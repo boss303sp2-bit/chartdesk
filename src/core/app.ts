@@ -12,7 +12,7 @@ export const useApp = () => { useSyncExternalStore((cb) => { subs.add(cb); retur
 export const CSDEF = {
   // candles: body / border / wick colours for up and down bars
   up: '#089981', dn: '#f23645', bUp: '#089981', bDn: '#f23645', wUp: '#089981', wDn: '#f23645', border: true, wick: true,
-  pline: true, countdown: true, ohlc: true, chg: true, ivals: true,
+  pline: true, execs: true, countdown: true, ohlc: true, chg: true, ivals: true,
   tzMode: 'local' as 'local' | 'et' | 'utc', eth: true, sbreaks: false,
   bg: '', bg2: '', gridC: '', textC: '', fs: 12, grid: true, vgrid: true, ch: 0, chStyle: 2, chC: '', wm: false, bs: 11,
   slC: '#f23645', tpC: '#089981', enC: '#2962ff', alC: '#ff9800', // stop, target, entry and alert lines
@@ -51,7 +51,7 @@ export const app = {
   ]) as IndInst[],
   CS: (() => { const c = { ...CSDEF, ...load('cs', {}) }; if (c.bs === 7) c.bs = 11; return c; })() as ChartSettings,
   ui: {
-    panel: load('panel', 'wl') as 'wl' | 'alerts' | 'tree', panelOpen: load('panelOpen', true),
+    panel: load('panel', 'wl') as 'wl' | 'alerts' | 'tree' | 'at', panelOpen: load('panelOpen', true),
     bpTab: load('bpTab', 'pos') as 'pos' | 'chain' | 'graph' | 'jr' | 'log', bpSize: load('bpSize', 'normal') as 'min' | 'normal' | 'max', bpH: Math.min(load('bpH', 220), Math.round(innerHeight * 0.3)),
     view: 'chart' as string, focus: false, penOpen: false, modal: null as Modal, ex: 0,
     ticket: null as null | { k: number; cp: 'C' | 'P'; ex: number; side: 'b' | 's'; lim: string; qty: number },
@@ -72,6 +72,6 @@ export function toast(text: string) {
 
 export function makeFeed() {
   app.feed?.close();
-  app.feed = app.CS.src === 'schwab' ? new SchwabFeed(app.CS.helper.replace(/\/$/, ''), () => { app.engine?.reload(); bump(); }) : new SimFeed();
+  app.feed = app.CS.src === 'schwab' ? new SchwabFeed(app.CS.helper.replace(/\/$/, ''), (fit?: boolean) => { app.engine?.reload(!!fit); bump(); }) : new SimFeed();
   for (const s of new Set([...app.watch, app.cur, 'SPX', 'SPY'])) app.feed.ensure(s);
 }

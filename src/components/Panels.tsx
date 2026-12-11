@@ -7,8 +7,9 @@ import { bidOf, cancelOrder, cmp, live, plAt, Position, syncJournal, T, toBE, to
 import { f2, money, save } from '../core/util';
 import { TD } from '../chart/drawings';
 import { Ic } from './Icons';
+import { ActiveTrader, PosList, setAt } from './ActiveTrader';
 
-export const openTicket = (k: number, cp: 'C' | 'P', ex: number, side: 'b' | 's', lim: string, qty = 1) => { app.ui.ticket = { k, cp, ex, side, lim, qty }; bump(); };
+export const openTicket = (k: number, cp: 'C' | 'P', ex: number, side: 'b' | 's', lim: string, qty = 1) => { setAt({ k, cp, ex }); app.ui.ticket = { k, cp, ex, side, lim, qty }; bump(); };
 export function switchSym(sym: string) { app.feed.ensure(sym); app.engine?.setSymbol(sym); if (innerWidth < 900) app.ui.view = 'chart'; bump(); }
 
 // ---------------- right side ----------------
@@ -21,7 +22,7 @@ function Watchlist() {
         <span><b>{sym}</b></span><span className="num">{f2(s.px)}</span><span className={'num ' + k}>{f2(c)}</span><span className={'num ' + k}>{s.prev ? f2((c / s.prev) * 100) : '0.00'}%</span>
         <button className="rm ib sm" aria-label={`Remove ${sym}`} onClick={(e) => { e.stopPropagation(); app.watch = app.watch.filter((x) => x !== sym); save('watch', app.watch); bump(); }}><Ic n="x" s={16} /></button>
       </div>;
-    }) : <p className="empty">Tap + to add symbols.</p>}</div></div>;
+    }) : <p className="empty">Tap + to add symbols.</p>}</div><PosList /></div>;
 }
 function Alerts() {
   return <div className="pv"><div className="ph">Alerts<button className="ib sm" aria-label="Create alert" onClick={() => { app.ui.modal = { type: 'alert', price: app.feed.S[app.cur]?.px || 0 }; bump(); }}><Ic n="plus" s={20} /></button></div>
@@ -42,10 +43,10 @@ function ObjectTree() {
       <button className="ib sm" aria-label="Delete" onClick={(ev) => { ev.stopPropagation(); upd(() => { e.draws = e.draws.filter((x: any) => x !== d); if (d === e.sel) e.setSel(null); }); }}><Ic n="trash" s={16} /></button>
     </div>) : <p className="empty">No drawings on this symbol yet. Pick a tool on the left.</p>}</div></div>;
 }
-const VIEWS: [string, string, string][] = [['wl', 'Watchlist', 'list'], ['alerts', 'Alerts', 'alarm'], ['tree', 'Object tree', 'tree']];
+const VIEWS: [string, string, string][] = [['wl', 'Watchlist', 'list'], ['at', 'Active Trader', 'ladder'], ['alerts', 'Alerts', 'alarm'], ['tree', 'Object tree', 'tree']];
 export function RightPanel() {
   useApp(); const p = app.ui.panel;
-  return <aside className="panel">{p === 'wl' ? <Watchlist /> : p === 'alerts' ? <Alerts /> : <ObjectTree />}</aside>;
+  return <aside className="panel">{p === 'wl' ? <Watchlist /> : p === 'at' ? <ActiveTrader /> : p === 'alerts' ? <Alerts /> : <ObjectTree />}</aside>;
 }
 export function RightStrip() {
   useApp(); const ui = app.ui;
@@ -178,8 +179,8 @@ export function BottomPanel() {
 
 export function MobileNav() {
   useApp(); const ui = app.ui;
-  const items: [string, string, string][] = [['chart', 'Chart', 'chart'], ['wl', 'Watchlist', 'list'], ['alerts', 'Alerts', 'alarm'], ['chain', 'Options', 'grid'], ['pos', 'Positions', 'brief']];
+  const items: [string, string, string][] = [['chart', 'Chart', 'chart'], ['wl', 'Watchlist', 'list'], ['at', 'Trade', 'ladder'], ['chain', 'Options', 'grid'], ['pos', 'Positions', 'brief']];
   return <nav className="bn" aria-label="Views">{items.map(([k, l, i]) => <button key={k} aria-selected={ui.view === k} onClick={() => {
-    ui.view = k; if (k === 'wl' || k === 'alerts') ui.panel = k as any; if (k === 'chain' || k === 'pos') ui.bpTab = k as any; bump();
+    ui.view = k; if (k === 'wl' || k === 'alerts' || k === 'at') ui.panel = k as any; if (k === 'chain' || k === 'pos') ui.bpTab = k as any; bump();
   }}><Ic n={i} s={22} /><span>{l}</span></button>)}</nav>;
 }

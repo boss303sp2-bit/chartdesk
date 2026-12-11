@@ -8,6 +8,7 @@ import { ChartEngine } from '../chart/engine';
 import { ColorBtn } from './ColorPicker';
 import { EXT, FILL, PRICEL, TXT } from '../chart/drawings';
 import { Ic } from './Icons';
+import { FavBar } from './LeftToolbar';
 import { setTf } from './TopBar';
 
 export function ChartView() {
@@ -35,6 +36,7 @@ export function ChartView() {
       <div className="chart" ref={chart} />
       <canvas className="ov" ref={ov} />
       <div className="legend" ref={legend} />
+      <FavBar />
       {app.feed.kind === 'schwab' && /offline|Connecting/i.test(app.feed.status) && <div className="banner">{/Connecting/i.test(app.feed.status) ? 'Connecting to ChartDesk-Helper…' : 'ChartDesk-Helper isn’t responding. Start ChartDesk-Helper.exe (or check its window for an error). The app reconnects on its own.'}</div>}
       {ui.hint && (e?.tool !== 'cursor' || ui.replay.pick) && <div className="hint">{ui.hint}</div>}
       <div className="qbar">

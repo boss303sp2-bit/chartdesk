@@ -9,6 +9,7 @@ import { beep, f2, load, money, save, uid } from './util';
 export type Mode = 'und' | 'spy' | 'prem';
 export interface Risk { m: Mode; sl: number | null; tp: number | null; tr: number; best?: number }
 export interface Position { id: string; k: number; cp: 'C' | 'P'; ex: number; q: number; px: number; u0: { und: number; spy: number }; r: Risk | null; tag: string; tin: number }
+export interface PWork { id: string; side: 'BUY' | 'SELL'; k: number; cp: 'C' | 'P'; ex: number; n: number; px: number }
 export interface Fill { symbol: string; side: 'BUY' | 'SELL'; qty: number; price: number; t: number; effect?: string }
 export interface Trade { id: string; name: string; q: number; entry: number; exit: number; pl: number; why: string; tag: string; tin: number; tout: number; img: string | null }
 
@@ -22,6 +23,8 @@ export const T = {
   sx: load('scalp', { ex: 0, otm: 0 }) as { ex: number; otm: number }, // hotkey expiry index and strikes out of the money
   acct: null as null | { type?: string; liq?: number; cash?: number; available?: number; buyingPower?: number; optionBP?: number },
   fills: load('pfills', []) as Fill[], // every execution: Schwab fills when connected, practice fills otherwise
+  pw: [] as PWork[], // practice working (limit) orders
+  at: load('at', null) as { k: number; cp: 'C' | 'P'; ex: number } | null, // contract in the Active Trader
   orders: [] as any[], stream: null as null | { quotes: number; last: string | null; connected: boolean; error: string | null },
 };
 export const UNIT: Record<Mode, string> = { und: 'pts', spy: 'pts', prem: '%' };
@@ -161,14 +164,14 @@ export function closeQty(p: Position, c: number, price: number, why: string, mar
   T.journal.unshift({ id: uid(), name: cname(p), q: c, entry: p.px, exit: price, pl, why, tag: p.tag || '', tin: p.tin || Date.now(), tout: Date.now(), img: app.engine?.screenshot() ?? null }); saveJ(); p.q -= c; if (!p.q) T.pos.splice(T.pos.indexOf(p), 1); return pl;
 }
 // Every buy goes through here: ticket, one-click buttons and hotkeys. Same contract = add to the position (one stop for all).
-export function placeBuy(o: { k: number; cp: 'C' | 'P'; ex: number; n: number; l: number; r: Risk | null; tag: string }): string | { p: Position; added: boolean } {
+export function placeBuy(o: { k: number; cp: 'C' | 'P'; ex: number; n: number; l: number; r: Risk | null; tag: string; mkt?: boolean }): string | { p: Position; added: boolean } {
   if (T.locked) return 'Daily loss limit reached. New orders are blocked until you reset the day in Risk settings.';
   if (T.RC.mt > 0 && T.trades >= T.RC.mt) return `You've used all ${T.RC.mt} trades for today (Risk settings).`;
   if (o.n > T.RC.max) return `Max ${T.RC.max} contracts per order (Risk settings).`;
   if (live()) {
     const cost = o.n * o.l * 100, av = T.acct?.available ?? T.acct?.buyingPower;
     if (av != null && cost > av) return `Not enough cash: this costs ${money(cost)} and Schwab shows ${money(av)} available.`;
-    pendingRisk[occ(o.k, o.cp, o.ex)] = { r: o.r, tag: o.tag }; send('BUY_TO_OPEN', o, o.n, o.l); T.trades++; return { p: null as any, added: false, sent: true } as any;
+    pendingRisk[occ(o.k, o.cp, o.ex)] = { r: o.r, tag: o.tag }; send('BUY_TO_OPEN', o, o.n, o.mkt ? null : o.l); T.trades++; return { p: null as any, added: false, sent: true } as any;
   }
   T.trades++;
   const h = held(o);
@@ -214,7 +217,35 @@ export function toBE(p: Position) {
 }
 
 // Called every second: trailing stops, stop/target hits, daily loss limit.
+// ---- Active Trader: buy/sell one contract at a price, like thinkorswim's ladder ----
+export function atBuy(c: { k: number; cp: 'C' | 'P'; ex: number }, n: number, price: number | 'mkt') {
+  const q = quote(c.k, c.cp === 'C', c.ex), mkt = price === 'mkt', px = mkt ? q.ask : price as number;
+  if (!live() && !mkt && px < q.ask) { T.pw.push({ id: uid(), side: 'BUY', ...c, n, px }); toast(`Practice limit order working: buy ${n} ${cname(c)} @ ${f2(px)}`); bump(); return; }
+  const res = placeBuy({ ...c, n, l: live() ? px : q.ask, r: defaultRisk(c.cp, px), tag: T.tag, mkt });
+  toast(typeof res === 'string' ? res : fillMsg(res, n, live() ? px : q.ask) + (live() ? '' : ' (practice)')); bump();
+}
+export function atSell(c: { k: number; cp: 'C' | 'P'; ex: number }, n: number, price: number | 'mkt') {
+  const p = held(c); if (!p) return toast(`You don't hold ${cname(c)}. Sell only closes a position here.`);
+  const q = quote(c.k, c.cp === 'C', c.ex), mkt = price === 'mkt', px = mkt ? q.bid : price as number, k = Math.min(n, p.q);
+  if (!live() && !mkt && px > q.bid) { T.pw.push({ id: uid(), side: 'SELL', ...c, n: k, px }); toast(`Practice limit order working: sell ${k} ${cname(c)} @ ${f2(px)}`); bump(); return; }
+  const pl = closeQty(p, k, live() ? px : q.bid, 'Manual', mkt);
+  toast(live() ? `Sending sell ${k} ${cname(c)} ${mkt ? 'at market' : '@ ' + f2(px)}…` : `Sold ${k} ${cname(c)} @ ${f2(q.bid)} (${money(pl)})`); bump();
+}
+export function atCancel(c: { k: number; cp: 'C' | 'P'; ex: number }) {
+  const sym = occ(c.k, c.cp, c.ex);
+  if (live()) { const w = T.orders.filter((o) => o.symbol === sym && o.cancelable); w.forEach((o) => cancelOrder(o.id)); if (!w.length) toast('No working orders for this contract.'); return; }
+  const n = T.pw.filter((w) => occ(w.k, w.cp, w.ex) === sym).length; T.pw = T.pw.filter((w) => occ(w.k, w.cp, w.ex) !== sym); toast(n ? `Cancelled ${n} practice order${n > 1 ? 's' : ''}.` : 'No working orders for this contract.'); bump();
+}
+export function atFlatten(c: { k: number; cp: 'C' | 'P'; ex: number }) { const p = held(c); if (!p) return toast('No position in this contract.'); atSell(c, p.q, 'mkt'); }
+function workTick() {
+  for (const w of T.pw.slice()) {
+    const q = quote(w.k, w.cp === 'C', w.ex);
+    if (w.side === 'BUY' && q.ask <= w.px) { T.pw.splice(T.pw.indexOf(w), 1); const r = placeBuy({ ...w, l: q.ask, r: defaultRisk(w.cp, q.ask), tag: T.tag }); toast(typeof r === 'string' ? r : fillMsg(r, w.n, q.ask) + ' (practice)'); }
+    if (w.side === 'SELL' && q.bid >= w.px) { T.pw.splice(T.pw.indexOf(w), 1); const p = held(w); if (p) { const pl = closeQty(p, Math.min(w.n, p.q), q.bid, 'Limit'); toast(`Practice sell filled: ${cname(w)} @ ${f2(q.bid)} (${money(pl)})`); } }
+  }
+}
 export function riskTick(skip?: Position | null) {
+  workTick();
   for (const p of T.pos.slice()) {
     const r = p.r; if (!r || p === skip) continue;
     const call = p.cp === 'C', v = meas(p), bid = bidOf(p);

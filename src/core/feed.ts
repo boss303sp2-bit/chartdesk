@@ -82,7 +82,7 @@ export class SimFeed implements Feed {
 export class SchwabFeed implements Feed {
   kind = 'schwab' as const; S: Record<string, Sym> = {}; status = 'Connecting to helper…';
   private ws: WebSocket | null = null; private want = new Set<string>(); private closed = false;
-  constructor(public url: string, private onChange: () => void) { this.connect(); }
+  constructor(public url: string, private onChange: (fit?: boolean) => void) { this.connect(); }
   private connect() {
     if (this.closed) return;
     try { this.ws = new WebSocket(this.url.replace(/^http/, 'ws') + '/stream'); } catch { this.retry(); return; }
@@ -126,7 +126,7 @@ export class SchwabFeed implements Feed {
     const s = this.ensure(sym); s.deep = s.deep || {}; if (s.deep[freq]) return; s.deep[freq] = true;
     fetch(`${this.url}/history?symbol=${encodeURIComponent(sym)}&freq=${freq}&days=${freq === 'day' ? 0 : 270}`).then((r) => r.json()).then((j) => {
       const bars: Bar[] = (j.bars || []).filter((b: any) => b.o > 0 && b.c > 0).map((b: any) => ({ time: freq === 'day' ? Math.round(toChartTime(b.t) / 86400) * 86400 : toChartTime(b.t), open: b.o, high: b.h, low: b.l, close: b.c, volume: b.v }));
-      if (freq === 'day') s.d1 = bars; else s.m30 = bars; this.onChange();
+      if (freq === 'day') s.d1 = bars; else s.m30 = bars; this.onChange(true);
     }).catch(() => { s.deep![freq] = false; });
   }
   step() { for (const s of Object.values(this.S)) s.last = s.px; }

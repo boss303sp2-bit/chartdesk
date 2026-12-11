@@ -103,7 +103,7 @@ export class ChartEngine {
     for (const i of app.inds) this.renderInst(i, true);
     for (const c of this.cmps) c.s.setData(this.cmpData(c));
     this.renderAvwaps(); this.legend();
-    if (fit) { const n = this.bars.length; this.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - Math.round(this.el.chart.clientWidth / 15)), to: n + 5 } as any); }
+    if (fit) { const n = this.bars.length; this.chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, n - Math.round(this.el.chart.clientWidth / (app.tf >= 1440 ? 8 : app.tf >= 30 ? 10 : 14))), to: n + 5 } as any); }
     // TradingView layout: candles use almost the full height and volume sits in the bottom ~15%, overlapping slightly
     this.chart.priceScale('right').applyOptions({ scaleMargins: { top: 0.06, bottom: app.inds.some((i) => i.id === 'vol' && !i.hide) ? 0.1 : 0.06 } });
     this.markers();
@@ -222,6 +222,7 @@ export class ChartEngine {
       const vals = CS.ivals && inst._d ? Object.keys(def.lines).map((k) => { const v = inst._d![k]?.[i]; if (v == null) return ''; const col = def.lines[k][1] === 'hist' ? this.PAL.mute : inst.c[k] || def.lines[k][1]; return `<span class="num" style="color:${esc(col)}">${def.vol && k === 'v' ? kfmt(v) : f2(v)}</span>`; }).join(' ') : '';
       return `<div class="lrow${inst.hide ? ' off' : ''}"><span class="nm">${esc(shortName(inst))}</span><span class="v">${vals}</span><span class="lb">${btn(inst.u, 'hide', ICON_EYE, 'Hide')}${btn(inst.u, 'set', ICON_GEAR, 'Settings')}${btn(inst.u, 'del', ICON_X, 'Remove')}</span></div>`;
     };
+    const fl = this.fillsAt.get(b.time); if (fl) h += `<div class="lrow fills">${fl.map((x) => `<span class="${x.startsWith('B') ? 'fb' : 'fs'}">${esc(x)}</span>`).join('')}</div>`;
     for (const inst of app.inds) if (IND[inst.id].ov) h += row(inst);
     for (const c2 of this.cmps) { const v = c2.m.get(b.time); h += `<div class="lrow"><span class="nm" style="color:${c2.color}">${esc(c2.sym)}</span><span class="v num">${v != null ? f2(v) : ''}</span><span class="lb">${btn(c2.sym, 'cmpdel', ICON_X, 'Remove')}</span></div>`; }
     this.el.legend.innerHTML = h; for (const pn of this.panes) pn.leg.innerHTML = row(pn.inst);
@@ -390,7 +391,7 @@ export class ChartEngine {
   exitReplay() { this.rpPause(); this.rp.on = false; this.rp.pick = false; Object.assign(app.ui.replay, { on: false, pick: false, info: '' }); app.ui.hint = hintFor(this.tool); this.reload(); bump(); }
 
   // ---------- execution markers: your buys and sells on the candles, like TradingView ----------
-  private mkKey = '';
+  private mkKey = ''; fillsAt = new Map<number, string[]>();
   markers() {
     if (!this.mainS) return; const out: any[] = [], step = app.tf * 60;
     if ((app.cur === 'SPX' || app.cur === 'SPY') && this.bars.length) {
@@ -402,8 +403,9 @@ export class ChartEngine {
         if (prev) { prev.qty += f.qty; prev.cost += f.qty * f.price; continue; }
         byBar.set(key, { time: bt, side: f.side, name, qty: f.qty, cost: f.qty * f.price });
       }
-      for (const m of byBar.values()) out.push({ time: m.time, position: m.side === 'BUY' ? 'belowBar' : 'aboveBar', shape: m.side === 'BUY' ? 'arrowUp' : 'arrowDown',
-        color: m.side === 'BUY' ? '#2962ff' : '#e91e63', text: `${m.side === 'BUY' ? 'Buy' : 'Sell'} ${m.qty} ${m.name} @ ${f2(m.cost / m.qty)}` });
+      this.fillsAt = new Map(); for (const m of byBar.values()) { const a = this.fillsAt.get(m.time) || []; a.push(`${m.side === 'BUY' ? 'Bought' : 'Sold'} ${m.qty} ${m.name} @ ${f2(m.cost / m.qty)}`); this.fillsAt.set(m.time, a); }
+      // Small arrows only, so they never cover the candles; hover a bar to read the fill in the legend
+      if (app.CS.execs !== false) for (const m of byBar.values()) out.push({ time: m.time, position: m.side === 'BUY' ? 'belowBar' : 'aboveBar', shape: m.side === 'BUY' ? 'arrowUp' : 'arrowDown', size: 0.6, color: m.side === 'BUY' ? '#2962ff' : '#e91e63' });
       out.sort((a, b) => a.time - b.time);
     }
     const k = JSON.stringify(out); if (k === this.mkKey) return; this.mkKey = k; try { (this.mainS as any).setMarkers(out); } catch { /* */ }

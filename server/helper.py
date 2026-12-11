@@ -265,7 +265,8 @@ async def chain(symbol: str, date: str):
             for k, arr in strikes.items():
                 o = arr[0]
                 out[side][str(int(float(k))) if float(k).is_integer() else k] = {
-                    'bid': o.get('bid', 0), 'ask': o.get('ask', 0), 'delta': o.get('delta'), 'gamma': o.get('gamma'),
+                    'bid': o.get('bid', 0), 'ask': o.get('ask', 0), 'bs': o.get('bidSize'), 'as': o.get('askSize'), 'last': o.get('last'), 'chg': o.get('netChange'),
+                    'vol': o.get('totalVolume'), 'oi': o.get('openInterest'), 'delta': o.get('delta'), 'gamma': o.get('gamma'),
                     'theta': o.get('theta'), 'vega': o.get('vega'), 'iv': o.get('volatility')}
     return out
 

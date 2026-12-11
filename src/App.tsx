@@ -21,7 +21,7 @@ export default function App() {
       if (app.ui.bpTab === 'chain') refreshChain(app.ui.ex);
       syncJournal(); syncAccount();
       // keep real option quotes fresh for the hotkey expiry and every open position
-      if (app.feed.kind === 'schwab') { refreshChain(T.sx.ex); for (const p of T.pos) refreshChain(p.ex); }
+      if (app.feed.kind === 'schwab') { refreshChain(T.sx.ex); if (T.at) refreshChain(T.at.ex); for (const p of T.pos) refreshChain(p.ex); }
       bump();
     }, 1000);
     const onFs = () => { if (!document.fullscreenElement && app.ui.focus) setFocus(false); };
@@ -39,7 +39,7 @@ export default function App() {
         <ChartView />
         <BottomPanel />
       </div>
-      {(!narrow || ui.view === 'wl' || ui.view === 'alerts' || ui.view === 'tree') && ui.panelOpen && !ui.focus && <RightPanel />}
+      {(!narrow || ui.view === 'wl' || ui.view === 'alerts' || ui.view === 'tree' || ui.view === 'at') && (ui.panelOpen || narrow) && !ui.focus && <RightPanel />}
       {!narrow && !ui.focus && <RightStrip />}
     </div>
     <MobileNav />

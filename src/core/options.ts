@@ -36,10 +36,10 @@ export function refreshChain(ex: number) {
 }
 const real = (k: number, c: boolean, ex: number) => chain[exps[ex]?.iso]?.[c ? 'C' : 'P']?.[String(k)];
 
-export interface Quote { bid: number; ask: number; mid: number }
+export interface Quote { bid: number; ask: number; mid: number; bs?: number; as?: number; last?: number; chg?: number; vol?: number }
 export function quote(K: number, c: boolean, ex: number, Sp?: number): Quote {
   const r = Sp == null ? real(K, c, ex) : null;
-  if (r) return { bid: r.bid, ask: r.ask, mid: (r.bid + r.ask) / 2 };
+  if (r) return { bid: r.bid, ask: r.ask, mid: (r.bid + r.ask) / 2, bs: r.bs, as: r.as, last: r.last, chg: r.chg, vol: r.vol };
   const S = Sp ?? spy(), dte = exps[ex]?.dte ?? 0, mid = Math.max(0.01, bs(S, K, T(dte), modelIv(S, K), c));
   const sp = Math.max(0.01, Math.round(mid * 0.03 * 100) / 100), bid = Math.max(0, Math.round((mid - sp / 2) * 100) / 100), ask = Math.round((mid + sp / 2) * 100) / 100 || 0.01;
   return { bid, ask, mid: (bid + ask) / 2 };

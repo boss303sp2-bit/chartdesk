@@ -116,7 +116,7 @@ const TABS: [string, string, Row[]][] = [
   ['scales', 'Scales and time', [['tzMode', 'Time zone', 'sel', [['local', 'Your time zone'], ['et', 'New York (exchange)'], ['utc', 'UTC']]], ['eth', 'Extended hours', 'bool'], ['sbreaks', 'Session breaks', 'bool'], ['fs', 'Text size', 'sel', [['10', '10'], ['11', '11'], ['12', '12'], ['13', '13'], ['14', '14']]]]],
   ['look', 'Appearance', [['bg', 'Background', 'color'], ['bg2', 'Gradient to (optional)', 'color'], ['grid', 'Horizontal grid lines', 'bool'], ['vgrid', 'Vertical grid lines', 'bool'], ['gridC', 'Grid colour', 'color'], ['textC', 'Scale text colour', 'color'],
     ['ch', 'Crosshair', 'sel', [['0', 'Normal'], ['1', 'Magnet']]], ['chStyle', 'Crosshair line', 'sel', [['0', 'Solid'], ['1', 'Dotted'], ['2', 'Dashed'], ['3', 'Large dashes']]], ['chC', 'Crosshair colour', 'color'], ['wm', 'Symbol watermark', 'bool']]],
-  ['lines', 'Trading lines', [['enC', 'Entry line', 'color'], ['slC', 'Stop line', 'color'], ['tpC', 'Target line', 'color'], ['alC', 'Alert lines', 'color']]],
+  ['lines', 'Trading lines', [['execs', 'Buy/sell arrows on candles', 'bool'], ['enC', 'Entry line', 'color'], ['slC', 'Stop line', 'color'], ['tpC', 'Target line', 'color'], ['alC', 'Alert lines', 'color']]],
   ['data', 'Data and trading', [['src', 'Data source', 'sel', [['sim', 'Sample prices'], ['schwab', 'Schwab (through the helper)']]], ['helper', 'Helper address', 'text'], ['live', 'Send real orders to Schwab', 'bool']]],
 ];
 function ChartSettings() {
