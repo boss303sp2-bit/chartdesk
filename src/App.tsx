@@ -1,4 +1,5 @@
 import { startUpdateChecks } from './core/update';
+import { startBotFeedPolling } from './core/botfeed';
 import { CH, eachChart } from './core/charts';
 import { Guard } from './components/Guard';
 import { useEffect } from 'react';
@@ -32,6 +33,7 @@ export default function App() {
       bump();
     }, 1000);
     startUpdateChecks();
+    startBotFeedPolling();
     const onFs = () => { if (!document.fullscreenElement && app.ui.focus) setFocus(false); };
     document.addEventListener('fullscreenchange', onFs);
     document.addEventListener('keydown', onKey);

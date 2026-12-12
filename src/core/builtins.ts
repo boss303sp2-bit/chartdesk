@@ -11,6 +11,8 @@ const cGray = input.color('d_col0', 'rgba(120,123,134,0.2)', { label: 'Gray zone
 const cBuy = input.color('d_col2', 'rgba(76,175,80,0.2)', { label: 'Buy zone', group: 'Levels' });
 const cSell = input.color('d_col3', 'rgba(242,54,69,0.2)', { label: 'Sell zone', group: 'Levels' });
 const text = input.text('levels', '', { label: 'Levels', area: true, group: 'Levels' });
+const auto = input.bool('auto', true, { label: "Auto-fill from the bot (turn off to edit 'Levels' by hand)", group: 'Levels' });
+void auto; // read by botfeed.ts from outside the script, not used here - this just shows the toggle
 
 if (n) {
   const solid = (c) => c.replace(/rgba\\(([^,]+),([^,]+),([^,]+),[^)]+\\)/, 'rgb($1,$2,$3)');
@@ -421,8 +423,35 @@ if (showTable && n) {
 }
 `;
 
+const BOT_BIAS = `// @name Bot Bias
+// Shows the alert bot's live bias read as a corner table. Filled in automatically from the helper's
+// /bot-feed (see server/helper.py and botfeed.ts) - there's nothing to paste here by hand. Needs
+// config.json's "bot_feed_path" set to the bot's logs/bot_feed.json (same computer as the bot).
+const data = input.text('bias_json', '', { label: '(filled in automatically)', area: true });
+const pos = input.choice('pos', ['top_right', 'top_left', 'bottom_right', 'bottom_left'], 'top_right', { label: 'Position' });
+const staleMin = input.int('stale_after', 5, { label: 'Warn if older than (minutes)', min: 1, max: 60 });
+
+let j = null;
+try { j = data ? JSON.parse(data) : null; } catch (e) { j = null; }
+
+if (!j) {
+  table([['Bot Bias'], ['not connected yet']], { pos, color: '#787b86' });
+} else {
+  const tsMs = j.ts ? new Date(j.ts).getTime() : 0;
+  const stale = tsMs && (Date.now() - tsMs) / 60000 > staleMin;
+  const rows = [
+    ['Bias', j.bias_label + ' (' + (j.bias_score >= 0 ? '+' : '') + j.bias_score + ')'],
+    ...(Array.isArray(j.bias_why) ? j.bias_why.slice(0, 4).map((w) => ['', w]) : []),
+    ['Updated', (j.ts || '?').replace('T', ' ')],
+  ];
+  table(rows, { pos, color: stale ? '#f23645' : '' });
+  if (stale) label(future(1), close[n - 1], 'Bot feed is stale - is the bot running?', { color: '#f23645' });
+}
+`;
+
 export const BUILTINS = [
   { id: 'b-fractal', name: 'Fractal Model + PO3 HTF Candles', src: FRACTAL },
   { id: 'b-5dma', name: '5-Day MA + Daily SMAs', src: FIVE },
   { id: 'b-quant', name: 'Quant Levels', src: QUANT },
+  { id: 'b-bot-bias', name: 'Bot Bias', src: BOT_BIAS },
 ];

@@ -214,7 +214,29 @@ async def lifespan(app):
 
 
 app = FastAPI(lifespan=lifespan)
-app.add_middleware(CORSMiddleware, allow_origins=['*'], allow_methods=['*'], allow_headers=['*'])
+# Only ChartDesk itself may call the helper from a browser. With allow_origins=['*'] any website you visit could
+# send requests to http://localhost:8787 in the background: read your positions, cancel orders or place them.
+# Add other places you open ChartDesk from (e.g. a custom domain) to "allowed_origins" in config.json.
+ALLOWED_ORIGINS = {'tauri://localhost', 'http://tauri.localhost', 'https://tauri.localhost',
+                   'http://localhost:1420', 'http://127.0.0.1:1420', 'https://boss303sp2-bit.github.io'}
+
+
+def _allowed(origin):
+    extra = set((CFG or {}).get('allowed_origins', []))
+    own = {f'http://localhost:{PORT}', f'http://127.0.0.1:{PORT}'}
+    return origin in ALLOWED_ORIGINS or origin in extra or origin in own
+
+
+app.add_middleware(CORSMiddleware, allow_origin_regex='.*', allow_methods=['*'], allow_headers=['*'])
+
+
+@app.middleware('http')
+async def origin_guard(request, call_next):
+    """Refuse browser requests from any other website (no Origin header = a script on this PC, allowed)."""
+    origin = request.headers.get('origin')
+    if origin and not _allowed(origin):
+        return JSONResponse({'error': f'origin {origin} not allowed (add it to allowed_origins in config.json)'}, status_code=403)
+    return await call_next(request)
 
 
 @app.middleware('http')
@@ -296,6 +318,26 @@ async def history(symbol: str, days: int = 5, freq: str = '1m'):
 async def status():
     """What the stream and the Schwab login are doing, so the app can show it."""
     return {**state['stats'], 'symbols': sorted(state['symbols']), 'auth': state['auth'], 'auth_error': state['auth_error'], 'has_config': bool(CFG)}
+
+
+@app.get('/bot-feed')
+async def bot_feed():
+    """Reads the alert bot's logs/bot_feed.json (levels, gamma, bias) if it's running on this same
+    computer. Point 'bot_feed_path' in config.json at the bot's bot_feed.json (its logs/ folder),
+    e.g. "C:/Users/you/bit-bot/logs/bot_feed.json" or "/Users/you/bit-bot/logs/bot_feed.json".
+    Not configured, or the bot isn't running, both come back as ok: false rather than an error -
+    the chart just shows nothing extra until it's set up."""
+    path = (CFG or {}).get('bot_feed_path')
+    if not path:
+        return {'ok': False, 'error': 'bot_feed_path not set in config.json'}
+    try:
+        with open(path, encoding='utf-8') as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return {'ok': False, 'error': f'no file at {path} yet (is the bot running?)'}
+    except Exception as e:
+        return {'ok': False, 'error': f'could not read bot_feed.json: {e}'}
+    return {'ok': True, **data}
 
 
 @app.post('/setup')
@@ -449,6 +491,9 @@ async def replace(order_id: int, body: dict):
 
 @app.websocket('/stream')
 async def stream(ws: WebSocket):
+    origin = ws.headers.get('origin')
+    if origin and not _allowed(origin):
+        await ws.close(code=1008); return
     await ws.accept(); state['sockets'].add(ws)
     try:
         while True:
